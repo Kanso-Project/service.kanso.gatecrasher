@@ -1,6 +1,7 @@
-This is a Proof of Concept that works on Linux. Available for reference, NOT RECOMMENDED FOR PRODUCTION USE.
+# FlareSolverr Service for Kodi (`service.kanso.flaresolverr`)
 
-# FlareSolverr Service for Kodi
+> **Status: Experimental / Linux-Only Proof of Concept — NOT RECOMMENDED FOR PRODUCTION USE (especially Android TV).**
+> This is a Proof of Concept that works on desktop Linux (`omega/` channel only) and is available for reference only. On Android TV or low-RAM devices, run FlareSolverr on a separate Linux/Docker host on your LAN (e.g., `http://<lan-host>:8191/v1` or `http://192.0.2.10:8191/v1`) instead.
 
 `service.kanso.flaresolverr` is a self-contained Kodi add-on that hosts a local instance of the [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) proxy server to bypass Cloudflare and other advanced anti-bot protections.
 
@@ -27,6 +28,10 @@ You can access the add-on settings via **Add-ons** > **My add-ons** > **Services
 ## How it Works
 When enabled, the add-on starts the standard FlareSolverr Waitress HTTP server as a background `xbmc.service`.
 
-Because Kodi addon environments are often read-only (especially Flatpak installations on Linux), we dynamically monkey-patch the original `flaresolverr_service.py` to prevent hard crashes and enforce write-safe operations inside the Kodi `userdata/addon_data` directory. 
+Because Kodi addon environments are often read-only (especially Flatpak installations on Linux), we dynamically monkey-patch the original `flaresolverr_service.py` to prevent hard crashes and enforce write-safe operations inside the Kodi `userdata/addon_data` directory.
 
 If Chrome is not found on your system, the add-on downloads Google's official "Chrome for Testing" Linux binaries and unpacks them locally into your Kodi profile, ensuring total portability.
+
+## Documentation & License
+
+See [AGENTS.md](AGENTS.md), [docs/README.md](docs/README.md), and [`Kanso-Project/development.kanso`](https://github.com/Kanso-Project/development.kanso). Licensed under the **MIT License** (see [LICENSE.txt](LICENSE.txt)).

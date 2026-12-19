@@ -9,8 +9,8 @@
         <license>MIT</license>
         <website>https://kanso-project.github.io/</website>
         <source>https://github.com/Kanso-Project/service.kanso.flaresolverr</source>
-        <summary lang="en_GB">Local FlareSolverr service for Kodi.</summary>
-        <description lang="en_GB">Runs a headless local FlareSolverr proxy to solve Cloudflare and other challenges natively inside Kodi.</description>
+        <summary lang="en_GB">Experimental Linux-only FlareSolverr service PoC for Kodi (not for Android TV).</summary>
+        <description lang="en_GB">Experimental / Linux-Only PoC — not recommended for Android TV production. Runs a headless local FlareSolverr proxy on desktop Linux to solve Cloudflare challenges inside Kodi.</description>
         <assets>
             <icon>icon.png</icon>
         </assets>
