@@ -39,7 +39,7 @@ if __name__ == "__main__":
     addon_path = sys.argv[2]
     
     upstream_src = os.path.join(upstream_path, 'src')
-    addon_dest = os.path.join(addon_path, 'resources', 'lib', 'flaresolverr')
+    addon_dest = os.path.join(addon_path, 'resources', 'lib', 'gatecrasher')
     
     if not os.path.exists(upstream_src):
         print(f"Error: upstream source not found at {upstream_src}")
@@ -50,11 +50,11 @@ if __name__ == "__main__":
         print("No changes needed. Python logic is up-to-date with upstream.")
         sys.exit(2) # 2 means no changes
         
-    print("Changes detected. Syncing upstream 'src' to 'resources/lib/flaresolverr'...")
+    print("Changes detected. Syncing upstream 'src' to 'resources/lib/gatecrasher'...")
     if os.path.exists(addon_dest):
         shutil.rmtree(addon_dest)
     shutil.copytree(upstream_src, addon_dest)
     
     update_addon_version(os.path.join(addon_path, 'addon.xml'))
-    print("Successfully updated flaresolverr source with upstream.")
+    print("Successfully updated gatecrasher source with upstream.")
     sys.exit(0) # 0 means changes made

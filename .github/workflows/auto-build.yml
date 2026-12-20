@@ -55,7 +55,7 @@ jobs:
       - name: Commit changes
         if: steps.sync.outputs.changes_made == 'true'
         run: |
-          git add resources/lib/flaresolverr addon.xml
+          git add resources/lib/gatecrasher addon.xml
           git commit -m "Auto-sync with official FlareSolverr source"
           git push
 

@@ -69,10 +69,10 @@ def download_chromium():
 def run_pyinstaller():
     sep = ';' if os.name == 'nt' else ':'
     result = subprocess.run([sys.executable, "-m", "PyInstaller",
-                             "--icon", "resources/flaresolverr_logo.ico",
+                             "--icon", "resources/gatecrasher_logo.ico",
                              "--add-data", f"package.json{sep}.",
                              "--add-data", f"{os.path.join('dist_chrome', 'chrome')}{sep}chrome",
-                             os.path.join("src", "flaresolverr.py")],
+                             os.path.join("src", "gatecrasher.py")],
                             cwd=os.pardir, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode != 0:
         print(result.stderr.decode('utf-8'))
@@ -82,11 +82,11 @@ def run_pyinstaller():
 def compress_package():
     dist_folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, 'dist')
     package_folder = os.path.join(dist_folder, 'package')
-    shutil.move(os.path.join(dist_folder, 'flaresolverr'), os.path.join(package_folder, 'flaresolverr'))
+    shutil.move(os.path.join(dist_folder, 'gatecrasher'), os.path.join(package_folder, 'gatecrasher'))
     print("Package folder: " + package_folder)
 
     compr_format = 'zip' if os.name == 'nt' else 'gztar'
-    compr_file_name = 'flaresolverr_windows_x64' if os.name == 'nt' else 'flaresolverr_linux_x64'
+    compr_file_name = 'gatecrasher_windows_x64' if os.name == 'nt' else 'gatecrasher_linux_x64'
     compr_file_path = os.path.join(dist_folder, compr_file_name)
     
     if compr_format == 'zip':

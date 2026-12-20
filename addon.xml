@@ -9,8 +9,8 @@
         <license>MIT</license>
         <website>https://kanso-project.github.io/</website>
         <source>https://github.com/Kanso-Project/service.kanso.gatecrasher</source>
-        <summary lang="en_GB">Experimental Linux-only Gatecrasher (FlareSolverr) service PoC for Kodi (not for Android TV).</summary>
-        <description lang="en_GB">Experimental / Linux-Only PoC — not recommended for Android TV production. Runs a headless local Gatecrasher (FlareSolverr-compatible) proxy on desktop Linux to solve Cloudflare challenges inside Kodi.</description>
+        <summary lang="en_GB">Experimental Linux-only Gatecrasher service PoC for Kodi (not for Android TV).</summary>
+        <description lang="en_GB">Experimental / Linux-Only PoC — not recommended for Android TV production. Runs a headless local Gatecrasher proxy on desktop Linux to solve Cloudflare challenges inside Kodi.</description>
         <assets>
             <icon>icon.png</icon>
         </assets>

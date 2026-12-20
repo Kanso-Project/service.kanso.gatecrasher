@@ -10,7 +10,7 @@ from bottle_plugins.error_plugin import error_plugin
 from bottle_plugins.logger_plugin import logger_plugin
 from bottle_plugins import prometheus_plugin
 from dtos import V1RequestBase
-import flaresolverr_service
+import gatecrasher_service
 import utils
 
 env_proxy_url = os.environ.get('PROXY_URL', None)
@@ -35,7 +35,7 @@ def index():
     """
     Show welcome message
     """
-    res = flaresolverr_service.index_endpoint()
+    res = gatecrasher_service.index_endpoint()
     return utils.object_to_dict(res)
 
 
@@ -45,7 +45,7 @@ def health():
     Healthcheck endpoint.
     This endpoint is special because it doesn't print traces
     """
-    res = flaresolverr_service.health_endpoint()
+    res = gatecrasher_service.health_endpoint()
     return utils.object_to_dict(res)
 
 
@@ -62,7 +62,7 @@ def controller_v1():
         logging.info('Using proxy URL, username & password ENVs')
         data['proxy'] = {"url": env_proxy_url, "username": env_proxy_username, "password": env_proxy_password}
     req = V1RequestBase(data)
-    res = flaresolverr_service.controller_v1_endpoint(req)
+    res = gatecrasher_service.controller_v1_endpoint(req)
     if res.__error_500__:
         response.status = 500
     return utils.object_to_dict(res)
@@ -125,14 +125,14 @@ if __name__ == "__main__":
     logging.getLogger('selenium.webdriver.remote.remote_connection').setLevel(logging.WARNING)
     logging.getLogger('undetected_chromedriver').setLevel(logging.WARNING)
 
-    logging.info(f'FlareSolverr {utils.get_flaresolverr_version()}')
+    logging.info(f'Gatecrasher {utils.get_gatecrasher_version()}')
     logging.debug('Debug log enabled')
 
     # Get current OS for global variable
     utils.get_current_platform()
 
     # test browser installation
-    flaresolverr_service.test_browser_installation()
+    gatecrasher_service.test_browser_installation()
 
     # start bootle plugins
     # plugin order is important

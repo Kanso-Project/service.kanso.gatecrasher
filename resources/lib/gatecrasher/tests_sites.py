@@ -3,7 +3,7 @@ import unittest
 from webtest import TestApp
 
 from dtos import V1ResponseBase, STATUS_OK
-import flaresolverr
+import gatecrasher
 import utils
 
 
@@ -22,7 +22,7 @@ def asset_cloudflare_solution(self, res, site_url, site_text):
     self.assertEqual("Challenge solved!", body.message)
     self.assertGreater(body.startTimestamp, 10000)
     self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-    self.assertEqual(utils.get_flaresolverr_version(), body.version)
+    self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
     solution = body.solution
     self.assertIn(site_url, solution.url)
@@ -37,8 +37,8 @@ def asset_cloudflare_solution(self, res, site_url, site_text):
     self.assertGreater(len(cf_cookie["value"]), 30)
 
 
-class TestFlareSolverr(unittest.TestCase):
-    app = TestApp(flaresolverr.app)
+class TestGatecrasher(unittest.TestCase):
+    app = TestApp(gatecrasher.app)
     # wait until the server is ready
     app.get('/')
 

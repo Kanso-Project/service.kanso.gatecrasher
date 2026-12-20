@@ -12,10 +12,10 @@ import xbmcvfs
 ADDON = xbmcaddon.Addon()
 ADDON_PATH = ADDON.getAddonInfo('path')
 LIB_PATH = os.path.join(ADDON_PATH, 'resources', 'lib')
-FLARESOLVERR_PATH = os.path.join(LIB_PATH, 'flaresolverr')
+GATECRASHER_PATH = os.path.join(LIB_PATH, 'gatecrasher')
 PROFILE_PATH = xbmcvfs.translatePath(ADDON.getAddonInfo('profile'))
 
-sys.path.insert(0, FLARESOLVERR_PATH)
+sys.path.insert(0, GATECRASHER_PATH)
 sys.path.insert(0, LIB_PATH)
 
 def ensure_chrome():
@@ -53,7 +53,7 @@ def ensure_chrome():
     xbmc.log(f"[Gatecrasher] Chrome installed to {chrome_bin}", xbmc.LOGINFO)
     return chrome_bin
 
-def setup_flaresolverr_env():
+def setup_gatecrasher_env():
     host = ADDON.getSetting('host') or '0.0.0.0'
     port = ADDON.getSetting('port') or '8191'
     headless = ADDON.getSettingBool('headless')
@@ -67,11 +67,11 @@ def setup_flaresolverr_env():
     os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
     os.environ["SSL_CERT_FILE"] = certifi.where()
 
-def run_flaresolverr_server():
+def run_gatecrasher_server():
     import logging
     import utils
-    import flaresolverr_service
-    from flaresolverr import app
+    import gatecrasher_service
+    from gatecrasher import app
     from bottle_plugins.error_plugin import error_plugin
     from bottle_plugins.logger_plugin import logger_plugin
     from bottle_plugins import prometheus_plugin
@@ -84,7 +84,7 @@ def run_flaresolverr_server():
         def safe_test_browser():
             logging.info(f"Using Chrome path: {chrome_path}")
             
-        flaresolverr_service.test_browser_installation = safe_test_browser
+        gatecrasher_service.test_browser_installation = safe_test_browser
 
         logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)-8s %(message)s')
         logging.getLogger('urllib3').setLevel(logging.ERROR)
@@ -92,7 +92,7 @@ def run_flaresolverr_server():
         logging.getLogger('undetected_chromedriver').setLevel(logging.WARNING)
         
         utils.get_current_platform()
-        flaresolverr_service.test_browser_installation()
+        gatecrasher_service.test_browser_installation()
 
         app.install(logger_plugin)
         app.install(error_plugin)
@@ -114,20 +114,20 @@ def run_flaresolverr_server():
 
 def cleanup_sessions():
     try:
-        import flaresolverr_service
-        session_ids = list(flaresolverr_service.SESSIONS_STORAGE.session_ids())
+        import gatecrasher_service
+        session_ids = list(gatecrasher_service.SESSIONS_STORAGE.session_ids())
         xbmc.log(f"Cleaning up {len(session_ids)} Gatecrasher sessions...", xbmc.LOGINFO)
         for sid in session_ids:
-            flaresolverr_service.SESSIONS_STORAGE.destroy(sid)
+            gatecrasher_service.SESSIONS_STORAGE.destroy(sid)
     except Exception as e:
         xbmc.log(f"Error cleaning up Gatecrasher sessions: {str(e)}", xbmc.LOGERROR)
 
 if __name__ == '__main__':
     monitor = xbmc.Monitor()
     
-    setup_flaresolverr_env()
+    setup_gatecrasher_env()
     
-    server_thread = threading.Thread(target=run_flaresolverr_server)
+    server_thread = threading.Thread(target=run_gatecrasher_server)
     server_thread.daemon = True
     server_thread.start()
     

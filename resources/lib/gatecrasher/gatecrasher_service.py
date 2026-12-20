@@ -77,14 +77,14 @@ def test_browser_installation():
 
     logging.info("Launching web browser...")
     user_agent = utils.get_user_agent()
-    logging.info("FlareSolverr User-Agent: " + user_agent)
+    logging.info("Gatecrasher User-Agent: " + user_agent)
     logging.info("Test successful!")
 
 
 def index_endpoint() -> IndexResponse:
     res = IndexResponse({})
-    res.msg = "FlareSolverr is ready!"
-    res.version = utils.get_flaresolverr_version()
+    res.msg = "Gatecrasher is ready!"
+    res.version = utils.get_gatecrasher_version()
     res.userAgent = utils.get_user_agent()
     return res
 
@@ -110,7 +110,7 @@ def controller_v1_endpoint(req: V1RequestBase) -> V1ResponseBase:
 
     res.startTimestamp = start_ts
     res.endTimestamp = int(time.time() * 1000)
-    res.version = utils.get_flaresolverr_version()
+    res.version = utils.get_gatecrasher_version()
     logging.debug(f"Response => POST /v1 body: {utils.object_to_dict(res)}")
     logging.info(f"Response in {(res.endTimestamp - res.startTimestamp) / 1000} s")
     return res
@@ -121,9 +121,9 @@ def _controller_v1_handler(req: V1RequestBase) -> V1ResponseBase:
     if req.cmd is None:
         raise Exception("Request parameter 'cmd' is mandatory.")
     if req.headers is not None:
-        logging.warning("Request parameter 'headers' was removed in FlareSolverr v2.")
+        logging.warning("Request parameter 'headers' was removed in Gatecrasher v2.")
     if req.userAgent is not None:
-        logging.warning("Request parameter 'userAgent' was removed in FlareSolverr v2.")
+        logging.warning("Request parameter 'userAgent' was removed in Gatecrasher v2.")
 
     # set default values
     if req.maxTimeout is None or int(req.maxTimeout) < 1:
@@ -154,9 +154,9 @@ def _cmd_request_get(req: V1RequestBase) -> V1ResponseBase:
     if req.postData is not None:
         raise Exception("Cannot use 'postBody' when sending a GET request.")
     if req.returnRawHtml is not None:
-        logging.warning("Request parameter 'returnRawHtml' was removed in FlareSolverr v2.")
+        logging.warning("Request parameter 'returnRawHtml' was removed in Gatecrasher v2.")
     if req.download is not None:
-        logging.warning("Request parameter 'download' was removed in FlareSolverr v2.")
+        logging.warning("Request parameter 'download' was removed in Gatecrasher v2.")
 
     challenge_res = _resolve_challenge(req, 'GET')
     res = V1ResponseBase({})
@@ -171,9 +171,9 @@ def _cmd_request_post(req: V1RequestBase) -> V1ResponseBase:
     if req.postData is None:
         raise Exception("Request parameter 'postData' is mandatory in 'request.post' command.")
     if req.returnRawHtml is not None:
-        logging.warning("Request parameter 'returnRawHtml' was removed in FlareSolverr v2.")
+        logging.warning("Request parameter 'returnRawHtml' was removed in Gatecrasher v2.")
     if req.download is not None:
-        logging.warning("Request parameter 'download' was removed in FlareSolverr v2.")
+        logging.warning("Request parameter 'download' was removed in Gatecrasher v2.")
 
     challenge_res = _resolve_challenge(req, 'POST')
     res = V1ResponseBase({})

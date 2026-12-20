@@ -4,7 +4,7 @@ from typing import Optional
 from webtest import TestApp
 
 from dtos import IndexResponse, HealthResponse, V1ResponseBase, STATUS_OK, STATUS_ERROR
-import flaresolverr
+import gatecrasher
 import utils
 
 
@@ -15,7 +15,7 @@ def _find_obj_by_key(key: str, value: str, _list: list) -> Optional[dict]:
     return None
 
 
-class TestFlareSolverr(unittest.TestCase):
+class TestGatecrasher(unittest.TestCase):
 
     proxy_url = "http://127.0.0.1:8888"
     proxy_socks_url = "socks5://127.0.0.1:1080"
@@ -28,7 +28,7 @@ class TestFlareSolverr(unittest.TestCase):
     custom_cloudflare_url = "https://www.muziekfabriek.org/"
     cloudflare_blocked_url = "https://cpasbiens3.fr/index.php?do=search&subaction=search"
 
-    app = TestApp(flaresolverr.app)
+    app = TestApp(gatecrasher.app)
     # wait until the server is ready
     app.get('/')
 
@@ -45,8 +45,8 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
 
         body = IndexResponse(res.json)
-        self.assertEqual("FlareSolverr is ready!", body.msg)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual("Gatecrasher is ready!", body.msg)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
         self.assertIn("Chrome/", body.userAgent)
 
     def test_health_endpoint(self):
@@ -68,7 +68,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Error: Request parameter 'cmd' = 'request.bad' is invalid.", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
     def test_v1_endpoint_request_get_no_cloudflare(self):
         res = self.app.post_json('/v1', {
@@ -82,7 +82,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge not detected!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.google_url, solution.url)
@@ -105,7 +105,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge not detected!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.google_url, solution.url)
@@ -127,7 +127,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge solved!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.cloudflare_url, solution.url)
@@ -153,7 +153,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge solved!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.cloudflare_url_2, solution.url)
@@ -179,7 +179,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge solved!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.ddos_guard_url, solution.url)
@@ -205,7 +205,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge solved!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.fairlane_url, solution.url)
@@ -231,7 +231,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge solved!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.custom_cloudflare_url, solution.url)
@@ -260,7 +260,7 @@ class TestFlareSolverr(unittest.TestCase):
                          "Probably your IP is banned for this site, check in your web browser.", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
     def test_v1_endpoint_request_get_cookies_param(self):
         res = self.app.post_json('/v1', {
@@ -284,7 +284,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge not detected!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.google_url, solution.url)
@@ -315,7 +315,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge not detected!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.google_url, solution.url)
@@ -348,7 +348,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge not detected!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.google_url, solution.url)
@@ -384,7 +384,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge not detected!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.google_url, solution.url)
@@ -416,7 +416,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge not detected!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.google_url, solution.url)
@@ -442,7 +442,7 @@ class TestFlareSolverr(unittest.TestCase):
                       body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
     def test_v1_endpoint_request_get_fail_timeout(self):
         res = self.app.post_json('/v1', {
@@ -457,7 +457,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Error: Error solving the challenge. Timeout after 0.01 seconds.", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
     def test_v1_endpoint_request_get_fail_bad_domain(self):
         res = self.app.post_json('/v1', {
@@ -495,7 +495,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge not detected!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.post_url, solution.url)
@@ -518,7 +518,7 @@ class TestFlareSolverr(unittest.TestCase):
         self.assertEqual("Challenge solved!", body.message)
         self.assertGreater(body.startTimestamp, 10000)
         self.assertGreaterEqual(body.endTimestamp, body.startTimestamp)
-        self.assertEqual(utils.get_flaresolverr_version(), body.version)
+        self.assertEqual(utils.get_gatecrasher_version(), body.version)
 
         solution = body.solution
         self.assertIn(self.cloudflare_url, solution.url)

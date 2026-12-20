@@ -5,7 +5,7 @@
 
 `service.kanso.gatecrasher` is a self-contained Kodi add-on that hosts a local instance of the [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) proxy server to bypass Cloudflare and other advanced anti-bot protections.
 
-By running FlareSolverr directly on your device, Kodi add-ons (such as Megacloud Decryptor or Kanso) can seamlessly resolve Cloudflare challenges without relying on external, third-party server infrastructure.
+By running Gatecrasher directly on your device, Kodi add-ons (such as Megacloud Decryptor or Kanso) can seamlessly resolve Cloudflare challenges without relying on external, third-party server infrastructure.
 
 ## Features
 - **Local Proxy:** Runs entirely on-device, listening locally on port `8191` (configurable in settings).
@@ -26,9 +26,9 @@ You can access the add-on settings via **Add-ons** > **My add-ons** > **Services
 - **Headless Mode:** Enabled by default. Keeps the Chrome browser invisible.
 
 ## How it Works
-When enabled, the add-on starts the standard FlareSolverr Waitress HTTP server as a background `xbmc.service`.
+When enabled, the add-on starts the standard Gatecrasher Waitress HTTP server as a background `xbmc.service`.
 
-Because Kodi addon environments are often read-only (especially Flatpak installations on Linux), we dynamically monkey-patch the original `flaresolverr_service.py` to prevent hard crashes and enforce write-safe operations inside the Kodi `userdata/addon_data` directory.
+Because Kodi addon environments are often read-only (especially Flatpak installations on Linux), we dynamically monkey-patch the original `gatecrasher_service.py` to prevent hard crashes and enforce write-safe operations inside the Kodi `userdata/addon_data` directory.
 
 If Chrome is not found on your system, the add-on downloads Google's official "Chrome for Testing" Linux binaries and unpacks them locally into your Kodi profile, ensuring total portability.
 

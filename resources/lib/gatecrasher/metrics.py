@@ -4,12 +4,12 @@ from prometheus_client import Counter, Histogram, start_http_server
 import time
 
 REQUEST_COUNTER = Counter(
-    name='flaresolverr_request',
+    name='gatecrasher_request',
     documentation='Total requests with result',
     labelnames=['domain', 'result']
 )
 REQUEST_DURATION = Histogram(
-    name='flaresolverr_request_duration',
+    name='gatecrasher_request_duration',
     documentation='Request duration in seconds',
     labelnames=['domain'],
     buckets=[0, 10, 25, 50]
