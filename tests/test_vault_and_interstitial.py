@@ -213,6 +213,77 @@ def test_keepalive_slides_ttl_refreshes_cookies_and_ignores_transient_network_er
         assert vault.get_domain_session("wcostream.tv") is not None
 
 
+def test_transient_503_preserves_vault_session_until_consecutive_failure(tmp_path):
+    logs: list[str] = []
+
+    class _Burst503Transport(BaseTransport):
+        name = "h2"
+
+        def __init__(self) -> None:
+            self.seq = [
+                # Call 1 (Tier 0): transient 503 without cf-mitigated -> preserved (strike 1/2)
+                TransportResult(url="https://www.wcostream.tv/search", status=503, headers={}, body="Just a moment...", cookies=[]),
+                # Call 2 (Tier 1 fallback for req 1): 503
+                TransportResult(url="https://www.wcostream.tv/search", status=503, headers={}, body="Just a moment...", cookies=[]),
+                # Call 3 (Tier 0 for req 2): 200 OK -> resets strike counter!
+                TransportResult(url="https://www.wcostream.tv/search", status=200, headers={}, body="<html>ok</html>", cookies=[]),
+                # Call 4 (Tier 0 for req 3): another single 503 -> still preserved (strike 1/2 again)
+                TransportResult(url="https://www.wcostream.tv/search", status=503, headers={}, body="Just a moment...", cookies=[]),
+                # Call 5 (Tier 1 fallback for req 3): 503
+                TransportResult(url="https://www.wcostream.tv/search", status=503, headers={}, body="Just a moment...", cookies=[]),
+                # Call 6 (Tier 0 for req 4): 2nd consecutive 503 -> evicts!
+                TransportResult(url="https://www.wcostream.tv/search", status=503, headers={}, body="Just a moment...", cookies=[]),
+                # Call 7 (Tier 1 fallback for req 4): 503
+                TransportResult(url="https://www.wcostream.tv/search", status=503, headers={}, body="Just a moment...", cookies=[]),
+            ]
+
+        def is_available(self) -> bool:
+            return True
+
+        def fetch(self, url, **kwargs):
+            return self.seq.pop(0)
+
+    with SessionVault(data_dir=tmp_path) as vault:
+        vault.upsert_domain_session(
+            SessionBundle(
+                domain="wcostream.tv",
+                cf_clearance="wco_valid_secret_token_12345",
+                cookies=[CookieItem(name="cf_clearance", value="wco_valid_secret_token_12345", domain="wcostream.tv")],
+            )
+        )
+        tr = _Burst503Transport()
+        router = RequestRouter(
+            vault=vault,
+            session_manager=SessionManager(vault),
+            config=RouterConfig(enable_http2=True),
+            h2_transport=tr,
+            stdlib_transport=tr,
+            log_fn=lambda m, lvl="info": logs.append(m),
+        )
+
+        # Req 1: single 503 -> preserved
+        r1 = router.resolve(GatecrasherRequest(url="https://www.wcostream.tv/search", method="POST", post_data="catara=test"))
+        assert r1.status == 503
+        assert vault.get_domain_session("wcostream.tv") is not None
+
+        # Req 2: 200 OK -> resets strike counter
+        r2 = router.resolve(GatecrasherRequest(url="https://www.wcostream.tv/search", method="POST", post_data="catara=test"))
+        assert r2.status == 200
+        assert r2.tier == 0
+        assert vault.get_domain_session("wcostream.tv") is not None
+
+        # Req 3: single 503 after reset -> still preserved
+        r3 = router.resolve(GatecrasherRequest(url="https://www.wcostream.tv/search", method="POST", post_data="catara=test"))
+        assert r3.status == 503
+        assert vault.get_domain_session("wcostream.tv") is not None
+
+        # Req 4: 2nd consecutive 503 -> evicted
+        r4 = router.resolve(GatecrasherRequest(url="https://www.wcostream.tv/search", method="POST", post_data="catara=test"))
+        assert r4.status == 503
+        assert vault.get_domain_session("wcostream.tv") is None
+        assert all("wco_valid_secret_token_12345" not in line for line in logs)
+
+
 def test_secret_redaction_helpers():
     assert "my_raw_secret" not in redact_secret("my_raw_secret_token_value")
     hdrs = redact_headers({"Cookie": "cf_clearance=topsecret", "User-Agent": "Chrome/131"})

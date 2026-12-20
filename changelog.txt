@@ -1,3 +1,6 @@
+Changelog v2.1.5 (2026-12-20):
+- Preserve cached cf_clearance vault sessions across a single transient HTTP 503 burst (without cf-mitigated: challenge) instead of immediately wiping the session; require 2 consecutive 503 failures (or any 403 / cf-mitigated: challenge) before eviction, and reset strikes on any 200 OK.
+
 Changelog v2.1.4 (2026-12-20):
 - Added concise, secret-free INFO telemetry logging for POST /v1 calls (command, normalized domain, HTTP status, tier, transport, interstitial state) and /api/v1/domains/test verdicts.
 - Added explicit WARNING log when a caller sends POST / without /v1 so misconfigured fs_url settings are immediately visible in kodi.log.

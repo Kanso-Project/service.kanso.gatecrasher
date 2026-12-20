@@ -93,6 +93,7 @@ class RequestRouter:
         self._egress_ip_fn = egress_ip_fn
         self._cached_egress_ip: str = ""
         self._cached_egress_ts: float = 0.0
+        self._transient_503_strikes: dict[str, int] = {}
 
     def update_config(self, **kwargs: Any) -> None:
         """Hot-reload router settings in-place without restarting sockets or Kodi."""
@@ -207,6 +208,8 @@ class RequestRouter:
         )
         self.vault.upsert_domain_session(bundle, default_ttl_seconds=ttl_s)
         self.vault.resolve_tickets_for_domain(domain)
+        with self._lock:
+            self._transient_503_strikes.pop(domain, None)
 
     def resolve(self, req: GatecrasherRequest, incoming_hop: bool = False) -> GatecrasherResponse:
         domain = normalize_domain(req.url)
@@ -244,6 +247,8 @@ class RequestRouter:
             )
             state = classify_response(result.status, result.headers, result.body)
             if state == STATE_OK:
+                with self._lock:
+                    self._transient_503_strikes.pop(domain, None)
                 combined_out = _merge_cookies(merged_cookies, result.cookies)
                 result.cookies = combined_out
                 self._persist_success(
@@ -272,12 +277,40 @@ class RequestRouter:
                 )
 
             if state == STATE_INTERSTITIAL:
-                self._log(
-                    f"Vault session expired for {domain} (status={result.status}, "
-                    f"cf={redact_secret(vault_bundle.cf_clearance)}); evicting immediately.",
-                    "info",
-                )
-                self.vault.invalidate_domain_session(domain)
+                cf_mitigated = ""
+                for hk, hv in (result.headers or {}).items():
+                    if str(hk).lower() == "cf-mitigated":
+                        cf_mitigated = str(hv or "").lower()
+                        break
+                if result.status == 503 and "challenge" not in cf_mitigated:
+                    with self._lock:
+                        strikes = self._transient_503_strikes.get(domain, 0) + 1
+                        if strikes < 2:
+                            self._transient_503_strikes[domain] = strikes
+                        else:
+                            self._transient_503_strikes.pop(domain, None)
+                    if strikes < 2:
+                        self._log(
+                            f"Transient 503 for {domain} (strike {strikes}/2, "
+                            f"cf={redact_secret(vault_bundle.cf_clearance)}); preserving cached vault session.",
+                            "info",
+                        )
+                    else:
+                        self._log(
+                            f"Vault session expired for {domain} (status={result.status}, strikes={strikes}, "
+                            f"cf={redact_secret(vault_bundle.cf_clearance)}); evicting immediately.",
+                            "info",
+                        )
+                        self.vault.invalidate_domain_session(domain)
+                else:
+                    with self._lock:
+                        self._transient_503_strikes.pop(domain, None)
+                    self._log(
+                        f"Vault session expired for {domain} (status={result.status}, "
+                        f"cf={redact_secret(vault_bundle.cf_clearance)}); evicting immediately.",
+                        "info",
+                    )
+                    self.vault.invalidate_domain_session(domain)
             else:
                 if req.session:
                     self.sessions.save_cookies(req.session, result.cookies, ttl_minutes=req.session_ttl_minutes)
