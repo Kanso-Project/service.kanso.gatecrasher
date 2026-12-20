@@ -168,44 +168,56 @@ def _clear_window_state() -> None:
 
 
 def save_kodi_settings(updates: dict) -> None:
-    """Persist Web UI setting updates back to Kodi add-on settings safely."""
+    """Persist changed Web UI setting updates back to Kodi add-on settings safely."""
     try:
         addon = xbmcaddon.Addon(_ADDON_ID)
     except Exception:
         return
     mapping = {
-        "request_timeout": ("int", "request_timeout"),
-        "upstream_timeout": ("int", "upstream_timeout"),
-        "default_ttl_hours": ("int", "default_ttl_hours"),
-        "keepalive_interval_minutes": ("int", "keepalive_interval_minutes"),
-        "enable_http2": ("bool", "enable_http2"),
-        "doh_url": ("str", "doh_url"),
-        "upstream_enable": ("bool", "upstream_enable"),
-        "upstream_url": ("str", "upstream_url"),
-        "interactive_qr_prompt": ("bool", "interactive_qr_prompt"),
-        "egress_ip_check": ("bool", "egress_ip_check"),
+        "request_timeout": ("int", "request_timeout", 30, 15, 60),
+        "upstream_timeout": ("int", "upstream_timeout", 30, 15, 60),
+        "default_ttl_hours": ("int", "default_ttl_hours", 24, 1, 720),
+        "keepalive_interval_minutes": ("int", "keepalive_interval_minutes", 60, 0, 360),
+        "enable_http2": ("bool", "enable_http2", True, 0, 0),
+        "doh_url": ("str", "doh_url", "", 0, 0),
+        "upstream_enable": ("bool", "upstream_enable", False, 0, 0),
+        "upstream_url": ("str", "upstream_url", "", 0, 0),
+        "interactive_qr_prompt": ("bool", "interactive_qr_prompt", False, 0, 0),
+        "egress_ip_check": ("bool", "egress_ip_check", False, 0, 0),
     }
     for key, value in (updates or {}).items():
         spec = mapping.get(key)
         if not spec:
             continue
-        kind, setting_id = spec
+        kind, setting_id, default_val, min_v, max_v = spec
         try:
             if kind == "int":
+                new_val = int(value)
+                cur_val = _get_int(addon, setting_id, int(default_val), minimum=min_v, maximum=max_v)
+                if cur_val == new_val:
+                    continue
                 if hasattr(addon, "setSettingInt"):
-                    addon.setSettingInt(setting_id, int(value))
+                    addon.setSettingInt(setting_id, new_val)
                 else:
-                    addon.setSetting(setting_id, str(int(value)))
+                    addon.setSetting(setting_id, str(new_val))
             elif kind == "bool":
+                new_val = bool(value)
+                cur_val = _get_bool(addon, setting_id, bool(default_val))
+                if cur_val == new_val:
+                    continue
                 if hasattr(addon, "setSettingBool"):
-                    addon.setSettingBool(setting_id, bool(value))
+                    addon.setSettingBool(setting_id, new_val)
                 else:
-                    addon.setSetting(setting_id, "true" if value else "false")
+                    addon.setSetting(setting_id, "true" if new_val else "false")
             else:
+                new_val = str(value or "").strip()
+                cur_val = _get_str(addon, setting_id, str(default_val))
+                if cur_val == new_val:
+                    continue
                 if hasattr(addon, "setSettingString"):
-                    addon.setSettingString(setting_id, str(value or ""))
+                    addon.setSettingString(setting_id, new_val)
                 else:
-                    addon.setSetting(setting_id, str(value or ""))
+                    addon.setSetting(setting_id, new_val)
         except Exception:
             pass
 
@@ -229,6 +241,23 @@ class GatecrasherServiceController:
         self._active_data_dir: str = ""
         self._last_keepalive: float = time.monotonic()
         self._keepalive_running: bool = False
+        self._ignore_settings_until: float = 0.0
+
+    def _persist_webui_settings(self, updates: dict) -> None:
+        """Persist Web UI updates while suppressing self-triggered onSettingsChanged races."""
+        with self._lock:
+            self._ignore_settings_until = time.monotonic() + 2.0
+            try:
+                self._save_settings(updates)
+            finally:
+                self._ignore_settings_until = time.monotonic() + 1.5
+
+    def handle_settings_changed(self) -> None:
+        """Handle Kodi onSettingsChanged() while ignoring our own Web UI writes."""
+        with self._lock:
+            if time.monotonic() < self._ignore_settings_until:
+                return
+        self.apply_settings()
 
     def _build_router_config(self, cfg: dict) -> RouterConfig:
         return RouterConfig(
@@ -290,7 +319,7 @@ class GatecrasherServiceController:
                     max_concurrent=cfg["max_concurrent"],
                     router_config=router_cfg,
                     log_fn=self._log,
-                    settings_save_callback=self._save_settings,
+                    settings_save_callback=self._persist_webui_settings,
                 )
             except OSError as exc:
                 self._log(
@@ -395,7 +424,7 @@ class GatecrasherMonitor(xbmc.Monitor):
         self._controller = controller
 
     def onSettingsChanged(self) -> None:  # noqa: N802
-        self._controller.apply_settings()
+        self._controller.handle_settings_changed()
 
 
 def run_service() -> None:

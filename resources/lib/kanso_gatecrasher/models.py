@@ -7,7 +7,7 @@ import re
 from typing import Any, Mapping
 from urllib.parse import quote, urlsplit
 
-VERSION = "2.1.6"
+VERSION = "2.1.7"
 
 # Request timeout bounds (seconds)
 MIN_REQUEST_TIMEOUT_S = 15.0

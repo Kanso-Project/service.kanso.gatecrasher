@@ -1,3 +1,6 @@
+Changelog v2.1.7 (2026-12-20):
+- Fixed Web UI -> Kodi settings.xml race condition: save_kodi_settings() now skips unchanged values instead of rewriting settings.xml 10 times per save, and GatecrasherServiceController suppresses self-triggered onSettingsChanged() callbacks during Web UI persistence to prevent mid-write settings load errors and transient 127.0.0.1 server bounces.
+
 Changelog v2.1.6 (2026-12-20):
 - Enforced 15-60s request and upstream timeout bounds across /v1, Kodi add-on settings (new request_timeout setting), CLI (--request-timeout / --upstream-timeout), and dynamic server socket timeouts.
 - Added a live Service Settings panel and /api/v1/settings API to the Web UI that syncs changes directly back into Kodi add-on settings without restarting Kodi.

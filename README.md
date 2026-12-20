@@ -40,7 +40,7 @@
 
 ```text
 service.kanso.gatecrasher/
-├── addon.xml                              # Kodi 21/22 manifest (v2.1.6, MIT, xbmc.service + script + module)
+├── addon.xml                              # Kodi 21/22 manifest (v2.1.7, MIT, xbmc.service + script + module)
 ├── service.py                             # Thin Kodi xbmc.service wrapper -> kanso_gatecrasher.kodi_service
 ├── default.py                             # Thin Kodi xbmc.python.script wrapper -> kanso_gatecrasher.kodi_ui
 ├── resources/
