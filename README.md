@@ -26,7 +26,7 @@
   - **Tier 0 — Session Vault Replay:** Replays cached `cf_clearance`, sibling cookies, `User-Agent`, `Sec-CH-UA`, `Sec-CH-UA-Platform`, `Sec-CH-UA-Mobile`, and `Accept-Language` from `session_vault.db` (WAL SQLite, `0600` on POSIX), immediately evicting expired entries on interstitial detection.
   - **Tier 1 — Direct Pure-Python HTTP/2 (or HTTP/1.1) Fetch:** Direct fetch using browser-ordered headers and Chrome-aligned framing.
   - **Tier 2 — Optional Upstream `/v1` Relay:** Optional forwarding to a user-configured `/v1` server with loopback and hop-header loop protection (`X-Gatecrasher-Hop: 1`).
-  - **Tier 3 — Guided Web UI & Local QR Sync:** Generates a local pure-Python PNG QR code (`special://temp/`) pointing to `GET /ui` so Android TV users can paste **Copy as cURL** (Bash or Windows CMD), paste Netscape `cookies.txt` (`#HttpOnly_` supported), fill the manual form, restore a Vault JSON backup, or push cookies in one click via the companion Manifest V3 extension in `extras/browser-extension/`.
+  - **Tier 3 — Guided Web UI & Local QR Sync:** Generates a local pure-Python PNG QR code (`special://temp/`) pointing to `GET /ui` so Android TV users can paste **Copy as cURL** (Bash or Windows CMD), paste Netscape `cookies.txt` (`#HttpOnly_` supported), fill the manual form, restore a Vault JSON backup, or push cookies in one click via the companion Manifest V3 extension ([`Kanso-Project/gatecrasher-webext`](https://github.com/Kanso-Project/gatecrasher-webext)).
 
 ## Wire-Compatible `/v1` & Management APIs
 
@@ -59,7 +59,6 @@ service.kanso.gatecrasher/
 │       ├── webui.py / server.py / qr_local.py  # Hardened /ui & /api/v1/* server + local pure-Python PNG QR encoder
 │       ├── kodi_service.py / kodi_ui.py   # Kodi hot-reload daemon, 0600 runtime_state.json handoff & QR WindowDialog
 │       └── __main__.py                    # Standalone CLI entrypoint (python3 -m kanso_gatecrasher)
-├── extras/browser-extension/              # Optional Manifest V3 Chrome/Edge/Firefox (desktop + Android) sync helper
 └── tests/                                 # Offline pytest suite (zero non-loopback network calls)
 ```
 
