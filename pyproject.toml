@@ -4,4 +4,5 @@ extend-exclude = [
     ".benchmarks",
     ".pytest_cache",
     ".ruff_cache",
+    "resources/lib/kanso_gatecrasher/_vendor",
 ]

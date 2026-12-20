@@ -76,29 +76,19 @@
                 </setting>
             </group>
             <group id="2" label="30030">
-                <setting id="prefer_curl_cffi" type="boolean" label="30031" help="30041">
+                <setting id="enable_http2" type="boolean" label="30031" help="30041">
                     <level>0</level>
                     <default>true</default>
                     <control type="toggle"/>
                 </setting>
-                <setting id="enable_cdp_browser" type="boolean" label="30032" help="30042">
-                    <level>0</level>
-                    <default>true</default>
-                    <control type="toggle"/>
-                </setting>
-                <setting id="browser_path" type="string" label="30033" help="30043" parent="enable_cdp_browser">
+                <setting id="doh_url" type="string" label="30032" help="30042">
                     <level>1</level>
                     <default/>
                     <constraints>
                         <allowempty>true</allowempty>
                     </constraints>
-                    <dependencies>
-                        <dependency type="visible">
-                            <condition operator="is" setting="enable_cdp_browser">true</condition>
-                        </dependency>
-                    </dependencies>
                     <control type="edit" format="string">
-                        <heading>30033</heading>
+                        <heading>30032</heading>
                     </control>
                 </setting>
                 <setting id="upstream_enable" type="boolean" label="30034" help="30044">

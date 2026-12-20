@@ -1,8 +1,16 @@
+Changelog v2.1.0 (2026-12-20):
+- Made service.kanso.gatecrasher 100% self-contained pure Python with zero external software, zero external browsers, and zero native binary dependencies on Android ARM, Windows, Linux, and macOS.
+- Removed curl_cffi, httpx, and external desktop CDP browser modules.
+- Bundled pure-Python MIT HTTP/2 stack (h2, hpack, hyperframe) over Kodi OpenSSL with Chrome-aligned SETTINGS, WINDOW_UPDATE, TLS cipher suite tuning, and ordered browser navigation headers (Chrome, Android Chrome, Edge, Firefox, Safari).
+- Added 100% pure-Python stdlib DNS-over-HTTPS (DoH) JSON resolver with bounded TTL cache and TLS SNI preservation.
+- Expanded Cloudflare/Turnstile/DDoS-Guard interstitial markers, smart seconds/milliseconds maxTimeout auto-normalization, contentType + binary base64 handling, and Python 3.14+ stdlib zstd decoding.
+- Persisted Sec-CH-UA-Platform and Sec-CH-UA-Mobile with idempotent SQLite schema migration, added Netscape cookies.txt import and authenticated Vault JSON export/restore in Web UI, and refactored service.py/default.py into thin Kodi entrypoints.
+
 Changelog v2.0.0 (2026-12-20):
 - Complete clean-slate pure-Python rewrite for Kodi 21 (Omega) & Kodi 22 (Piers) across Android ARM, Windows, Linux, and macOS.
 - Removed all legacy vendored binaries, Selenium, Bottle, Waitress, and upstream sync tooling.
 - Added three-mode runtime: in-process kanso_gatecrasher library, live hot-reloading Kodi xbmc.service (127.0.0.1:8191 default), and standalone CLI.
-- Added guarded curl_cffi + pure-Python httpx/stdlib transport pipeline, WAL SQLite Session Vault, pure-Python desktop CDP helper, local PNG QR dialog, hardened Web UI, and MV3 browser extension.
+- Added WAL SQLite Session Vault, local PNG QR dialog, hardened Web UI, and MV3 browser extension.
 
 Changelog v1.0.0 (2026-12-05):
 - Initial Kanso-Project release (service.kanso.gatecrasher).

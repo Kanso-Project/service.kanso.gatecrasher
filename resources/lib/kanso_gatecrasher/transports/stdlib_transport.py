@@ -1,15 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Zero-dependency Python stdlib HTTP transport (guaranteed on 32-bit Android ARM)."""
+"""Zero-dependency Python stdlib HTTP/1.1 transport with browser headers, TLS cipher tuning & DoH."""
 from __future__ import annotations
 
-import gzip
 from http.cookiejar import Cookie, CookieJar
 import socket
 import ssl
 import urllib.error
 import urllib.request
-import zlib
 
+from ..doh import create_doh_https_handler
+from ..header_profiles import (
+    build_navigation_headers,
+    create_browser_tls_context,
+    decompress_body,
+)
 from ..models import (
     CookieItem,
     DEFAULT_USER_AGENT,
@@ -23,19 +27,9 @@ from .base import (
     TransportResult,
     TransportSSLError,
     TransportTimeoutError,
+    decode_or_b64_body,
     extract_cookie_rest_attrs,
 )
-
-
-def _create_tls_context() -> ssl.SSLContext:
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.load_default_certs()
-    if hasattr(ssl, "TLSVersion"):
-        try:
-            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        except ValueError:
-            pass
-    return ctx
 
 
 def _read_bounded(stream, max_bytes: int) -> bytes:
@@ -49,23 +43,6 @@ def _read_bounded(stream, max_bytes: int) -> bytes:
         chunks.append(data)
         total += len(data)
     return b"".join(chunks)
-
-
-def _decompress_bounded(raw: bytes, encoding: str, max_bytes: int) -> bytes:
-    enc = (encoding or "").strip().lower()
-    if not raw or not enc:
-        return raw
-    try:
-        if "gzip" in enc:
-            return gzip.decompress(raw)[:max_bytes]
-        if "deflate" in enc:
-            try:
-                return zlib.decompress(raw)[:max_bytes]
-            except zlib.error:
-                return zlib.decompress(raw, -zlib.MAX_WBITS)[:max_bytes]
-    except Exception:
-        return raw
-    return raw
 
 
 def _populate_jar(jar: CookieJar, cookies: list[CookieItem] | None, target_domain: str) -> None:
@@ -118,7 +95,7 @@ def _extract_jar(jar: CookieJar, fallback_domain: str) -> list[CookieItem]:
 
 
 class StdlibTransport(BaseTransport):
-    """Pure stdlib urllib.request transport guaranteed to run on every OS and ABI."""
+    """Pure stdlib urllib.request HTTP/1.1 transport with Chrome-aligned headers, TLS & DoH."""
 
     name = "stdlib"
 
@@ -136,28 +113,21 @@ class StdlibTransport(BaseTransport):
         proxy: str | None = None,
         browser_profile: str = "chrome",
         max_bytes: int = MAX_RESPONSE_BYTES,
+        doh_resolver=None,
     ) -> TransportResult:
         target_domain = normalize_domain(url)
         jar = CookieJar()
         _populate_jar(jar, cookies, target_domain)
 
-        # Ordered browser-like headers
-        ordered_headers: dict[str, str] = {
-            "User-Agent": DEFAULT_USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
-            "Accept-Encoding": "gzip, deflate",
-        }
-        if headers:
-            lower_to_key = {k.lower(): k for k in ordered_headers}
-            for k, v in headers.items():
-                low = k.lower()
-                if low in lower_to_key:
-                    del ordered_headers[lower_to_key[low]]
-                ordered_headers[k] = v
+        ordered_pairs = build_navigation_headers(
+            browser_profile=browser_profile,
+            custom_headers=headers,
+            for_http2=False,
+        )
+        ordered_headers = dict(ordered_pairs)
 
         ua = DEFAULT_USER_AGENT
-        for k, v in ordered_headers.items():
+        for k, v in ordered_pairs:
             if k.lower() == "user-agent":
                 ua = v
                 break
@@ -173,9 +143,15 @@ class StdlibTransport(BaseTransport):
             method=method.upper(),
         )
 
+        tls_ctx = create_browser_tls_context()
+        if doh_resolver is not None and not proxy:
+            https_handler = create_doh_https_handler(doh_resolver, tls_ctx)
+        else:
+            https_handler = urllib.request.HTTPSHandler(context=tls_ctx)
+
         handlers: list[urllib.request.BaseHandler] = [
             urllib.request.HTTPCookieProcessor(jar),
-            urllib.request.HTTPSHandler(context=_create_tls_context()),
+            https_handler,
         ]
         if proxy:
             handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
@@ -188,12 +164,13 @@ class StdlibTransport(BaseTransport):
                 raw_bytes = _read_bounded(resp, max_bytes)
                 resp_headers = {str(k): str(v) for k, v in resp.headers.items()}
                 content_enc = resp.headers.get("Content-Encoding", "")
-                decompressed = _decompress_bounded(raw_bytes, content_enc, max_bytes)
-                charset = resp.headers.get_content_charset() or "utf-8"
-                try:
-                    body = decompressed.decode(charset, errors="replace")
-                except LookupError:
-                    body = decompressed.decode("utf-8", errors="replace")
+                decompressed = decompress_body(raw_bytes, content_enc, max_bytes)
+                raw_ct = resp.headers.get("Content-Type", "")
+                media_type, body = decode_or_b64_body(
+                    decompressed,
+                    raw_ct,
+                    charset_hint=resp.headers.get_content_charset(),
+                )
                 final_url = str(resp.geturl() or url)
                 status = int(getattr(resp, "status", 200) or 200)
                 return TransportResult(
@@ -204,15 +181,17 @@ class StdlibTransport(BaseTransport):
                     cookies=_extract_jar(jar, normalize_domain(final_url)),
                     user_agent=ua,
                     transport_name=self.name,
+                    content_type=media_type,
                 )
         except urllib.error.HTTPError as err:
             try:
                 raw_bytes = _read_bounded(err, max_bytes)
                 resp_headers = {str(k): str(v) for k, v in err.headers.items()} if err.headers else {}
                 content_enc = err.headers.get("Content-Encoding", "") if err.headers else ""
-                decompressed = _decompress_bounded(raw_bytes, content_enc, max_bytes)
+                decompressed = decompress_body(raw_bytes, content_enc, max_bytes)
+                raw_ct = err.headers.get("Content-Type", "") if err.headers else ""
                 charset = err.headers.get_content_charset() if err.headers else None
-                body = decompressed.decode(charset or "utf-8", errors="replace")
+                media_type, body = decode_or_b64_body(decompressed, raw_ct, charset_hint=charset)
                 final_url = str(err.geturl() or url)
                 return TransportResult(
                     url=final_url,
@@ -222,6 +201,7 @@ class StdlibTransport(BaseTransport):
                     cookies=_extract_jar(jar, normalize_domain(final_url)),
                     user_agent=ua,
                     transport_name=self.name,
+                    content_type=media_type,
                 )
             finally:
                 err.close()

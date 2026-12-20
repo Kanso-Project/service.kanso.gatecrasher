@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import stat
-import pytest
 
 from kanso_gatecrasher.interstitial import (
     STATE_HARD_BLOCK,
@@ -34,7 +33,6 @@ def test_domain_normalization_and_multipart_tld_safety():
     assert parent_domain_candidates("sub.anitaku.com.ro") == ["sub.anitaku.com.ro", "anitaku.com.ro"]
     assert parent_domain_candidates("anitaku.com.ro") == ["anitaku.com.ro"]
     assert parent_domain_candidates("shop.example.co.uk") == ["shop.example.co.uk", "example.co.uk"]
-    # Never match bare multi-part public suffix
     assert cookie_matches_host(".com.ro", "anitaku.com.ro") is False
     assert cookie_matches_host(".co.uk", "example.co.uk") is False
     assert cookie_matches_host(".anitaku.com.ro", "sub.anitaku.com.ro") is True
@@ -55,6 +53,8 @@ def test_vault_wal_permissions_persistence_and_sql_delete_clear(tmp_path):
             ],
             user_agent="Mozilla/5.0 Chrome/131.0.0.0",
             sec_ch_ua='"Chromium";v="131"',
+            sec_ch_ua_platform='"Android"',
+            sec_ch_ua_mobile="?1",
             source="webui_curl",
             last_status=200,
         )
@@ -64,28 +64,33 @@ def test_vault_wal_permissions_persistence_and_sql_delete_clear(tmp_path):
         assert fetched is not None
         assert fetched.domain == "example.com"
         assert fetched.cf_clearance == "super_secret_clearance_value_999"
+        assert fetched.sec_ch_ua_platform == '"Android"'
+        assert fetched.sec_ch_ua_mobile == "?1"
 
         public_list = vault.list_domain_sessions(redact=True)
         assert len(public_list) == 1
         assert "super_secret_clearance_value_999" not in str(public_list[0])
         assert public_list[0]["has_cf_clearance"] is True
 
-        # SQL DELETE clear_all leaves DB file intact and open
         vault.clear_all()
         assert vault.db_path.is_file()
         assert vault.count_domain_sessions() == 0
 
 
-def test_interstitial_classification():
+def test_interstitial_classification_expanded_markers():
     assert classify_response(200, {}, "<html>Hello</html>") == STATE_OK
     assert classify_response(403, {"cf-mitigated": "challenge"}, "") == STATE_INTERSTITIAL
     assert classify_response(503, {}, "<title>Just a moment...</title><div id='cf-browser-verification'>") == STATE_INTERSTITIAL
+    assert classify_response(403, {}, "<div id='turnstile-wrapper'><input name='cf-turnstile-response'></div>") == STATE_INTERSTITIAL
+    assert classify_response(503, {}, "<div id='cf-challenge-running'></div>") == STATE_INTERSTITIAL
+    assert classify_response(403, {}, "<div class='cf-error-title'>Access Denied</div>") == STATE_HARD_BLOCK
     assert classify_response(403, {}, "<h1>Sorry, you have been blocked</h1> Error 1020") == STATE_HARD_BLOCK
     assert classify_response(429, {}, "Too many requests") == STATE_RATE_LIMITED
 
 
-def test_vault_replay_evicts_on_interstitial_and_redacts_logs(tmp_path):
+def test_vault_replay_sends_client_hints_evicts_on_interstitial_and_redacts_logs(tmp_path):
     logs: list[str] = []
+    seen_headers: list[dict] = []
 
     class _ChallengeThenOkTransport(BaseTransport):
         name = "test_tr"
@@ -98,6 +103,7 @@ def test_vault_replay_evicts_on_interstitial_and_redacts_logs(tmp_path):
 
         def fetch(self, url, **kwargs):
             self.call_count += 1
+            seen_headers.append(dict(kwargs.get("headers") or {}))
             if self.call_count == 1:
                 return TransportResult(
                     url=url,
@@ -120,15 +126,17 @@ def test_vault_replay_evicts_on_interstitial_and_redacts_logs(tmp_path):
                 domain="example.com",
                 cf_clearance="expired_secret_token_987654321",
                 user_agent="Mozilla/5.0 Chrome/131.0.0.0",
+                sec_ch_ua='"Chromium";v="131"',
+                sec_ch_ua_platform='"Android"',
+                sec_ch_ua_mobile="?1",
             )
         )
         tr = _ChallengeThenOkTransport()
         router = RequestRouter(
             vault=vault,
             session_manager=SessionManager(vault),
-            config=RouterConfig(enable_cdp_browser=False),
-            curl_transport=tr,
-            httpx_transport=tr,
+            config=RouterConfig(enable_http2=True),
+            h2_transport=tr,
             stdlib_transport=tr,
             log_fn=lambda m, lvl="info": logs.append(m),
         )
@@ -136,9 +144,10 @@ def test_vault_replay_evicts_on_interstitial_and_redacts_logs(tmp_path):
         assert res.status == 200
         assert res.tier == 1
         assert tr.call_count == 2
-        # Expired secret must never appear in logs
+        # First call (Tier 0 replay) included persisted Client Hints
+        assert seen_headers[0].get("Sec-CH-UA-Platform") == '"Android"'
+        assert seen_headers[0].get("Sec-CH-UA-Mobile") == "?1"
         assert all("expired_secret_token_987654321" not in line for line in logs)
-        # Vault updated with fresh token
         updated = vault.get_domain_session("example.com")
         assert updated is not None
         assert updated.cf_clearance == "fresh_token_1234567890"

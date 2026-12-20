@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 import threading
 import time
-from typing import Any
+from typing import Any, Mapping
 
 from .models import CookieItem, SessionBundle, normalize_domain, parent_domain_candidates
 
@@ -21,9 +21,11 @@ CREATE TABLE IF NOT EXISTS domain_sessions (
     cookies_json TEXT NOT NULL DEFAULT '[]',
     user_agent TEXT NOT NULL DEFAULT '',
     sec_ch_ua TEXT NOT NULL DEFAULT '',
+    sec_ch_ua_platform TEXT NOT NULL DEFAULT '',
+    sec_ch_ua_mobile TEXT NOT NULL DEFAULT '',
     accept_language TEXT NOT NULL DEFAULT '',
     browser_profile TEXT NOT NULL DEFAULT 'chrome',
-    source TEXT NOT NULL DEFAULT 'curl_cffi',
+    source TEXT NOT NULL DEFAULT 'h2',
     egress_ip TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     last_verified_at INTEGER NOT NULL,
@@ -137,6 +139,18 @@ class SessionVault:
             self._conn.execute("PRAGMA busy_timeout=5000;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._conn.executescript(_SCHEMA_SQL)
+            existing_cols = {
+                str(r["name"])
+                for r in self._conn.execute("PRAGMA table_info(domain_sessions)").fetchall()
+            }
+            if "sec_ch_ua_platform" not in existing_cols:
+                self._conn.execute(
+                    "ALTER TABLE domain_sessions ADD COLUMN sec_ch_ua_platform TEXT NOT NULL DEFAULT ''"
+                )
+            if "sec_ch_ua_mobile" not in existing_cols:
+                self._conn.execute(
+                    "ALTER TABLE domain_sessions ADD COLUMN sec_ch_ua_mobile TEXT NOT NULL DEFAULT ''"
+                )
             self._conn.commit()
             _chmod_0600(self.db_path)
             _chmod_0600(Path(f"{self.db_path}-wal"))
@@ -172,15 +186,18 @@ class SessionVault:
                 raw_cookies = [CookieItem.from_dict(c) for c in loaded if isinstance(c, dict) and c.get("name")]
         except Exception:
             raw_cookies = []
+        keys = set(row.keys())
         return SessionBundle(
             domain=row["domain"],
             cf_clearance=row["cf_clearance"] or "",
             cookies=raw_cookies,
             user_agent=row["user_agent"] or "",
             sec_ch_ua=row["sec_ch_ua"] or "",
+            sec_ch_ua_platform=(row["sec_ch_ua_platform"] or "") if "sec_ch_ua_platform" in keys else "",
+            sec_ch_ua_mobile=(row["sec_ch_ua_mobile"] or "") if "sec_ch_ua_mobile" in keys else "",
             accept_language=row["accept_language"] or "",
             browser_profile=row["browser_profile"] or "chrome",
-            source=row["source"] or "curl_cffi",
+            source=row["source"] or "h2",
             egress_ip=row["egress_ip"] or "",
             created_at=int(row["created_at"] or 0),
             last_verified_at=int(row["last_verified_at"] or 0),
@@ -235,14 +252,17 @@ class SessionVault:
                 """
                 INSERT INTO domain_sessions (
                     domain, cf_clearance, cookies_json, user_agent, sec_ch_ua,
+                    sec_ch_ua_platform, sec_ch_ua_mobile,
                     accept_language, browser_profile, source, egress_ip,
                     created_at, last_verified_at, expires_at, last_status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(domain) DO UPDATE SET
                     cf_clearance=excluded.cf_clearance,
                     cookies_json=excluded.cookies_json,
                     user_agent=excluded.user_agent,
                     sec_ch_ua=excluded.sec_ch_ua,
+                    sec_ch_ua_platform=excluded.sec_ch_ua_platform,
+                    sec_ch_ua_mobile=excluded.sec_ch_ua_mobile,
                     accept_language=excluded.accept_language,
                     browser_profile=excluded.browser_profile,
                     source=excluded.source,
@@ -257,9 +277,11 @@ class SessionVault:
                     cookies_json,
                     bundle.user_agent or "",
                     bundle.sec_ch_ua or "",
+                    bundle.sec_ch_ua_platform or "",
+                    bundle.sec_ch_ua_mobile or "",
                     bundle.accept_language or "",
                     bundle.browser_profile or "chrome",
-                    bundle.source or "curl_cffi",
+                    bundle.source or "h2",
                     bundle.egress_ip or "",
                     created_at,
                     last_verified_at,
@@ -476,3 +498,93 @@ class SessionVault:
             conn.execute("DELETE FROM named_sessions")
             conn.execute("DELETE FROM pending_tickets")
             conn.commit()
+
+    def export_vault_dict(self) -> dict[str, Any]:
+        """Export full domain sessions for authenticated backup/migration between Kodi boxes."""
+        with self._lock:
+            conn = self._ensure_open()
+            rows = conn.execute(
+                "SELECT * FROM domain_sessions ORDER BY domain ASC"
+            ).fetchall()
+            sessions: list[dict[str, Any]] = []
+            for row in rows:
+                b = self._row_to_bundle(row)
+                sessions.append({
+                    "domain": b.domain,
+                    "cf_clearance": b.cf_clearance,
+                    "cookies": [c.to_dict() for c in b.cookies],
+                    "user_agent": b.user_agent,
+                    "sec_ch_ua": b.sec_ch_ua,
+                    "sec_ch_ua_platform": b.sec_ch_ua_platform,
+                    "sec_ch_ua_mobile": b.sec_ch_ua_mobile,
+                    "accept_language": b.accept_language,
+                    "browser_profile": b.browser_profile,
+                    "source": b.source,
+                    "egress_ip": b.egress_ip,
+                    "created_at": b.created_at,
+                    "last_verified_at": b.last_verified_at,
+                    "expires_at": b.expires_at,
+                    "last_status": b.last_status,
+                })
+        return {
+            "schema_version": 2,
+            "exported_at": int(time.time()),
+            "domains": sessions,
+        }
+
+    def import_vault_dict(
+        self,
+        data: Mapping[str, Any],
+        default_ttl_seconds: int = 86400,
+    ) -> dict[str, Any]:
+        """Restore domain sessions from an exported vault backup dict."""
+        if not isinstance(data, Mapping):
+            raise ValueError("Vault backup payload must be a JSON object")
+        raw_domains = data.get("domains")
+        if not isinstance(raw_domains, list):
+            raise ValueError("Vault backup payload is missing 'domains' list")
+
+        imported_domains: list[str] = []
+        for entry in raw_domains:
+            if not isinstance(entry, Mapping):
+                continue
+            domain = normalize_domain(str(entry.get("domain") or ""))
+            if not domain:
+                continue
+            raw_cookies = entry.get("cookies")
+            cookies: list[CookieItem] = []
+            if isinstance(raw_cookies, list):
+                for c in raw_cookies:
+                    if isinstance(c, Mapping) and c.get("name"):
+                        ck = CookieItem.from_dict(c)
+                        if not ck.domain:
+                            ck.domain = domain
+                        cookies.append(ck)
+            cf_val = str(entry.get("cf_clearance") or "").strip()
+            if not cookies and not cf_val:
+                continue
+            bundle = SessionBundle(
+                domain=domain,
+                cf_clearance=cf_val,
+                cookies=cookies,
+                user_agent=str(entry.get("user_agent") or ""),
+                sec_ch_ua=str(entry.get("sec_ch_ua") or ""),
+                sec_ch_ua_platform=str(entry.get("sec_ch_ua_platform") or ""),
+                sec_ch_ua_mobile=str(entry.get("sec_ch_ua_mobile") or ""),
+                accept_language=str(entry.get("accept_language") or ""),
+                browser_profile=str(entry.get("browser_profile") or "chrome"),
+                source=str(entry.get("source") or "vault_import"),
+                egress_ip=str(entry.get("egress_ip") or ""),
+                created_at=int(entry.get("created_at") or 0),
+                last_verified_at=int(entry.get("last_verified_at") or 0),
+                expires_at=int(entry.get("expires_at") or 0),
+                last_status=int(entry.get("last_status") or 200),
+            )
+            self.upsert_domain_session(bundle, default_ttl_seconds=default_ttl_seconds)
+            self.resolve_tickets_for_domain(domain)
+            imported_domains.append(domain)
+
+        return {
+            "imported_count": len(imported_domains),
+            "domains": imported_domains,
+        }

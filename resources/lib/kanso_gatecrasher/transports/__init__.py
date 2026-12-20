@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Pluggable HTTP transports for kanso_gatecrasher."""
+"""100% pure-Python HTTP transports (native HTTP/2 + stdlib HTTP/1.1 + optional upstream relay)."""
 from .base import (
     BaseTransport,
     TransportConnectionError,
@@ -8,9 +8,10 @@ from .base import (
     TransportResult,
     TransportSSLError,
     TransportTimeoutError,
+    decode_or_b64_body,
+    is_binary_content_type,
 )
-from .curl_cffi_transport import CurlCffiTransport, select_impersonate_profile
-from .httpx_transport import HttpxTransport
+from .h2_transport import H2Transport
 from .stdlib_transport import StdlibTransport
 from .upstream_transport import UpstreamTransport
 
@@ -22,9 +23,9 @@ __all__ = [
     "TransportConnectionError",
     "TransportProxyError",
     "TransportSSLError",
-    "CurlCffiTransport",
-    "HttpxTransport",
+    "H2Transport",
     "StdlibTransport",
     "UpstreamTransport",
-    "select_impersonate_profile",
+    "decode_or_b64_body",
+    "is_binary_content_type",
 ]

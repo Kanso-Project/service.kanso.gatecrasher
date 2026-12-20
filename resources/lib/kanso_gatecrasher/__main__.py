@@ -21,7 +21,7 @@ from .vault import clear_runtime_state, write_runtime_state
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kanso_gatecrasher",
-        description="Run Kanso Gatecrasher Service standalone (no Kodi required).",
+        description="Run Kanso Gatecrasher Service standalone (100% pure Python, no external software required).",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1; use 0.0.0.0 for LAN)")
     parser.add_argument("--port", type=int, default=8191, help="TCP port (default: 8191)")
@@ -29,9 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pin", default="", help="Optional LAN PIN protecting mutating Web UI routes")
     parser.add_argument("--max-concurrent", type=int, default=4, help="Max concurrent /v1 requests (default: 4)")
     parser.add_argument("--upstream-url", default="", help="Optional upstream /v1 relay URL")
-    parser.add_argument("--browser-path", default="", help="Optional Chromium browser executable path")
-    parser.add_argument("--no-cdp", action="store_true", help="Disable local desktop CDP browser helper")
-    parser.add_argument("--no-curl-cffi", action="store_true", help="Disable curl_cffi transport")
+    parser.add_argument("--doh-url", default="", help="Optional DNS-over-HTTPS JSON endpoint (https://...)")
+    parser.add_argument("--no-http2", action="store_true", help="Disable native pure-Python HTTP/2 transport")
     parser.add_argument("--version", action="version", version=f"kanso_gatecrasher {VERSION}")
     return parser
 
@@ -46,9 +45,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.flush()
 
     cfg = RouterConfig(
-        prefer_curl_cffi=not args.no_curl_cffi,
-        enable_cdp_browser=not args.no_cdp,
-        browser_path=args.browser_path,
+        enable_http2=not args.no_http2,
+        doh_url=args.doh_url,
         upstream_enable=bool(args.upstream_url),
         upstream_url=args.upstream_url,
         local_port=args.port,
@@ -82,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     caps = server.router.get_capabilities()
     _log(
         f"Listening on http://{args.host}:{server.server_address[1]} "
-        f"(transport={caps['active_transport']}, cdp={caps['local_browser_detected']})",
+        f"(transport={caps['active_transport']}, http2={caps['http2_available']}, doh={caps['doh_configured']})",
         "info",
     )
     try:

@@ -83,6 +83,9 @@
       }
 
       try {
+        const uaData = navigator.userAgentData || {};
+        const secChUaPlatform = uaData.platform ? '"' + uaData.platform + '"' : "";
+        const secChUaMobile = typeof uaData.mobile === "boolean" ? (uaData.mobile ? "?1" : "?0") : "";
         const resp = await fetch(endpoint + "/api/v1/tokens/import", {
           method: "POST",
           headers,
@@ -91,6 +94,8 @@
             cookies,
             userAgent: navigator.userAgent || "",
             browserFamily: detectFamily(),
+            secChUaPlatform,
+            secChUaMobile,
             source: "extension"
           })
         });

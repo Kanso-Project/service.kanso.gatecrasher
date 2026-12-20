@@ -9,7 +9,6 @@ import threading
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
-from .cdp_browser import CDPBrowserHelper
 from .models import MAX_INBOUND_BODY_BYTES
 from .protocol import ProtocolHandler
 from .qr_local import detect_lan_ip
@@ -205,6 +204,17 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 st, data = srv.webui.handle_get_domains()
                 self._send_json(st, data, extra_headers=cors)
                 return
+            if path == "/api/v1/vault/export":
+                qs = parse_qs(parsed.query)
+                q_token = (qs.get("token") or [""])[0]
+                client_ip = self.client_address[0] if self.client_address else "unknown"
+                auth_ok, auth_status, auth_err = srv.auth.check_auth(client_ip, self.headers, query_token=q_token)
+                if not auth_ok:
+                    self._send_json(auth_status, {"status": "error", "message": auth_err}, extra_headers=cors)
+                    return
+                st, data = srv.webui.handle_export_vault()
+                self._send_json(st, data, extra_headers=cors)
+                return
 
         self._send_json(404, {"status": "error", "message": "Not found"})
 
@@ -271,6 +281,14 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/v1/tokens/import":
                 st, data = srv.webui.handle_import_tokens(payload)
+                self._send_json(st, data, extra_headers=cors)
+                return
+            if path == "/api/v1/tokens/import-netscape":
+                st, data = srv.webui.handle_import_netscape(payload)
+                self._send_json(st, data, extra_headers=cors)
+                return
+            if path == "/api/v1/vault/import":
+                st, data = srv.webui.handle_import_vault(payload)
                 self._send_json(st, data, extra_headers=cors)
                 return
             if path == "/api/v1/domains/test":
@@ -353,12 +371,10 @@ def create_server(
             return server_holder[0].get_webui_url(include_token=True)
         return f"http://{host}:{port}/ui"
 
-    cdp = CDPBrowserHelper(log_fn=log_fn)
     eff_router = router or RequestRouter(
         vault=eff_vault,
         session_manager=sessions,
         config=cfg,
-        cdp_helper=cdp,
         log_fn=log_fn,
         qr_prompt_callback=qr_prompt_callback,
         webui_base_url_fn=_webui_url_fn,

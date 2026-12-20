@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""4-tier request resolution router and in-process Python Client API."""
+"""Pure-Python 4-tier request resolution router and in-process Python Client API."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,6 +7,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from .doh import DoHResolver
 from .interstitial import STATE_HARD_BLOCK, STATE_INTERSTITIAL, STATE_OK, classify_response
 from .models import (
     CookieItem,
@@ -22,8 +23,7 @@ from .models import (
 )
 from .sessions import SessionManager
 from .transports.base import BaseTransport, TransportError, TransportResult
-from .transports.curl_cffi_transport import CurlCffiTransport
-from .transports.httpx_transport import HttpxTransport
+from .transports.h2_transport import H2Transport
 from .transports.stdlib_transport import StdlibTransport
 from .transports.upstream_transport import UpstreamTransport
 from .vault import SessionVault
@@ -31,9 +31,8 @@ from .vault import SessionVault
 
 @dataclass
 class RouterConfig:
-    prefer_curl_cffi: bool = True
-    enable_cdp_browser: bool = True
-    browser_path: str = ""
+    enable_http2: bool = True
+    doh_url: str = ""
     upstream_enable: bool = False
     upstream_url: str = ""
     upstream_timeout_s: float = 30.0
@@ -62,17 +61,16 @@ def _find_cf_clearance(cookies: list[CookieItem]) -> str:
 
 
 class RequestRouter:
-    """Executes the 4-tier transport and session resolution pipeline."""
+    """Executes the 100% pure-Python tiered transport and session resolution pipeline."""
 
     def __init__(
         self,
         vault: SessionVault,
         session_manager: SessionManager,
         config: RouterConfig | None = None,
-        curl_transport: BaseTransport | None = None,
-        httpx_transport: BaseTransport | None = None,
+        h2_transport: BaseTransport | None = None,
         stdlib_transport: BaseTransport | None = None,
-        cdp_helper: Any = None,
+        doh_resolver: DoHResolver | None = None,
         log_fn: Callable[[str, str], None] | None = None,
         qr_prompt_callback: Callable[[str, str], None] | None = None,
         webui_base_url_fn: Callable[[], str] | None = None,
@@ -83,10 +81,11 @@ class RequestRouter:
         self._lock = threading.RLock()
         self.config = config or RouterConfig()
         self._log = log_fn or (lambda msg, level="info": None)
-        self._curl = curl_transport or CurlCffiTransport(log_fn=self._log)
-        self._httpx = httpx_transport or HttpxTransport(log_fn=self._log)
         self._stdlib = stdlib_transport or StdlibTransport()
-        self._cdp = cdp_helper
+        self._h2 = h2_transport or H2Transport(fallback=self._stdlib if isinstance(self._stdlib, StdlibTransport) else None)
+        self._doh_override = doh_resolver
+        self._doh_cached_url = ""
+        self._doh_cached: DoHResolver | None = None
         self._qr_prompt_callback = qr_prompt_callback
         self._webui_base_url_fn = webui_base_url_fn
         self._egress_ip_fn = egress_ip_fn
@@ -99,6 +98,28 @@ class RequestRouter:
             for key, value in kwargs.items():
                 if hasattr(self.config, key):
                     setattr(self.config, key, value)
+
+    def _get_doh_resolver(self) -> DoHResolver | None:
+        if self._doh_override is not None:
+            return self._doh_override
+        with self._lock:
+            url = (self.config.doh_url or "").strip()
+            if not url:
+                self._doh_cached_url = ""
+                self._doh_cached = None
+                return None
+            if url == self._doh_cached_url and self._doh_cached is not None:
+                return self._doh_cached
+            try:
+                resolver = DoHResolver(url)
+            except ValueError as exc:
+                self._log(f"Ignoring invalid DoH URL: {exc}", "warning")
+                self._doh_cached_url = url
+                self._doh_cached = None
+                return None
+            self._doh_cached_url = url
+            self._doh_cached = resolver
+            return resolver
 
     def _get_egress_ip(self) -> str:
         if not self.config.egress_ip_check:
@@ -119,11 +140,9 @@ class RequestRouter:
 
     def _pick_http_transport(self) -> BaseTransport:
         with self._lock:
-            prefer_cffi = self.config.prefer_curl_cffi
-        if prefer_cffi and self._curl.is_available():
-            return self._curl
-        if self._httpx.is_available():
-            return self._httpx
+            enable_h2 = self.config.enable_http2
+        if enable_h2 and self._h2.is_available():
+            return self._h2
         return self._stdlib
 
     def _get_upstream(self) -> UpstreamTransport | None:
@@ -136,26 +155,13 @@ class RequestRouter:
                 local_port=self.config.local_port,
             )
 
-    def _local_browser_detected(self) -> bool:
-        if self._cdp is None:
-            return False
-        try:
-            with self._lock:
-                custom = self.config.browser_path
-            return bool(self._cdp.find_browser(custom_path=custom))
-        except Exception:
-            return False
-
     def get_capabilities(self) -> dict[str, Any]:
-        cffi_ok = self._curl.is_available()
-        httpx_h2 = bool(
-            hasattr(self._httpx, "is_http2_available") and self._httpx.is_http2_available()
-        )
+        with self._lock:
+            enable_h2 = self.config.enable_http2
         upstream = self._get_upstream()
         return {
-            "curl_cffi_available": cffi_ok,
-            "http2_available": cffi_ok or httpx_h2,
-            "local_browser_detected": self._local_browser_detected(),
+            "http2_available": bool(enable_h2 and self._h2.is_available()),
+            "doh_configured": self._get_doh_resolver() is not None,
             "upstream_configured": bool(upstream and upstream.is_configured()),
             "cached_domains_count": self.vault.count_domain_sessions(),
             "active_transport": self._pick_http_transport().name,
@@ -167,6 +173,8 @@ class RequestRouter:
         result: TransportResult,
         source: str,
         sec_ch_ua: str = "",
+        sec_ch_ua_platform: str = "",
+        sec_ch_ua_mobile: str = "",
         accept_language: str = "",
         browser_profile: str = "",
         session_id: str | None = None,
@@ -187,6 +195,8 @@ class RequestRouter:
             cookies=result.cookies,
             user_agent=result.user_agent or DEFAULT_USER_AGENT,
             sec_ch_ua=sec_ch_ua,
+            sec_ch_ua_platform=sec_ch_ua_platform,
+            sec_ch_ua_mobile=sec_ch_ua_mobile,
             accept_language=accept_language,
             browser_profile=profile,
             source=source,
@@ -200,16 +210,22 @@ class RequestRouter:
         domain = normalize_domain(req.url)
         named_cookies = self.sessions.get_cookies(req.session) if req.session else []
         transport = self._pick_http_transport()
+        doh = self._get_doh_resolver()
 
         # ── Tier 0: Session Vault Replay ─────────────────────────────
         vault_bundle = self.vault.get_domain_session(domain)
         if vault_bundle is not None:
             replay_headers = dict(req.headers)
-            if vault_bundle.user_agent and not any(k.lower() == "user-agent" for k in replay_headers):
+            lower_keys = {k.lower() for k in replay_headers}
+            if vault_bundle.user_agent and "user-agent" not in lower_keys:
                 replay_headers["User-Agent"] = vault_bundle.user_agent
-            if vault_bundle.sec_ch_ua and not any(k.lower() == "sec-ch-ua" for k in replay_headers):
+            if vault_bundle.sec_ch_ua and "sec-ch-ua" not in lower_keys:
                 replay_headers["Sec-CH-UA"] = vault_bundle.sec_ch_ua
-            if vault_bundle.accept_language and not any(k.lower() == "accept-language" for k in replay_headers):
+            if vault_bundle.sec_ch_ua_platform and "sec-ch-ua-platform" not in lower_keys:
+                replay_headers["Sec-CH-UA-Platform"] = vault_bundle.sec_ch_ua_platform
+            if vault_bundle.sec_ch_ua_mobile and "sec-ch-ua-mobile" not in lower_keys:
+                replay_headers["Sec-CH-UA-Mobile"] = vault_bundle.sec_ch_ua_mobile
+            if vault_bundle.accept_language and "accept-language" not in lower_keys:
                 replay_headers["Accept-Language"] = vault_bundle.accept_language
 
             merged_cookies = _merge_cookies(vault_bundle.cookies, named_cookies, req.cookies)
@@ -222,6 +238,7 @@ class RequestRouter:
                 timeout_s=req.timeout_s,
                 proxy=req.proxy,
                 browser_profile=vault_bundle.browser_profile,
+                doh_resolver=doh,
             )
             state = classify_response(result.status, result.headers, result.body)
             if state == STATE_OK:
@@ -232,6 +249,8 @@ class RequestRouter:
                     result,
                     source=vault_bundle.source,
                     sec_ch_ua=vault_bundle.sec_ch_ua,
+                    sec_ch_ua_platform=vault_bundle.sec_ch_ua_platform,
+                    sec_ch_ua_mobile=vault_bundle.sec_ch_ua_mobile,
                     accept_language=vault_bundle.accept_language,
                     browser_profile=vault_bundle.browser_profile,
                     session_id=req.session,
@@ -247,6 +266,7 @@ class RequestRouter:
                     transport=result.transport_name,
                     tier=0,
                     interstitial_state=STATE_OK,
+                    content_type=result.content_type,
                 )
 
             if state == STATE_INTERSTITIAL:
@@ -257,7 +277,6 @@ class RequestRouter:
                 )
                 self.vault.invalidate_domain_session(domain)
             else:
-                # Hard block or rate limit: return immediately without retry loop
                 if req.session:
                     self.sessions.save_cookies(req.session, result.cookies, ttl_minutes=req.session_ttl_minutes)
                 return GatecrasherResponse(
@@ -270,9 +289,10 @@ class RequestRouter:
                     transport=result.transport_name,
                     tier=0,
                     interstitial_state=state,
+                    content_type=result.content_type,
                 )
 
-        # ── Tier 1: Direct Browser-Compatible HTTP Fetch ─────────────
+        # ── Tier 1: Direct Native Pure-Python HTTP/2 (or HTTP/1.1) Fetch ──
         direct_cookies = _merge_cookies(named_cookies, req.cookies)
         result = transport.fetch(
             url=req.url,
@@ -282,6 +302,7 @@ class RequestRouter:
             post_data=req.post_data,
             timeout_s=req.timeout_s,
             proxy=req.proxy,
+            doh_resolver=doh,
         )
         state = classify_response(result.status, result.headers, result.body)
         if state == STATE_OK:
@@ -307,6 +328,7 @@ class RequestRouter:
                 transport=result.transport_name,
                 tier=1,
                 interstitial_state=STATE_OK,
+                content_type=result.content_type,
             )
 
         if state == STATE_HARD_BLOCK or req.kanso_mode == "direct_only":
@@ -322,48 +344,11 @@ class RequestRouter:
                 transport=result.transport_name,
                 tier=1,
                 interstitial_state=state,
+                content_type=result.content_type,
             )
 
-        # ── Tier 2: Desktop Browser CDP Helper or Upstream Relay ─────
+        # ── Tier 2: Optional Upstream /v1 Relay ──────────────────────
         if req.allow_tier2:
-            # 2A: Local desktop CDP browser
-            with self._lock:
-                cdp_enabled = self.config.enable_cdp_browser
-                custom_browser = self.config.browser_path
-            if cdp_enabled and self._cdp is not None and self._cdp.find_browser(custom_path=custom_browser):
-                try:
-                    interactive = req.kanso_mode == "interactive"
-                    cdp_res = self._cdp.capture_session(
-                        url=req.url,
-                        timeout_s=req.timeout_s,
-                        interactive=interactive,
-                        custom_path=custom_browser,
-                    )
-                    cdp_state = classify_response(cdp_res.status, cdp_res.headers, cdp_res.body)
-                    if cdp_state == STATE_OK:
-                        self._persist_success(
-                            domain,
-                            cdp_res,
-                            source="cdp",
-                            sec_ch_ua=cdp_res.headers.get("X-Captured-Sec-CH-UA", ""),
-                            session_id=req.session,
-                            session_ttl_minutes=req.session_ttl_minutes,
-                        )
-                        return GatecrasherResponse(
-                            url=cdp_res.url,
-                            status=cdp_res.status,
-                            headers=cdp_res.headers,
-                            response=cdp_res.body,
-                            cookies=cdp_res.cookies,
-                            user_agent=cdp_res.user_agent,
-                            transport="cdp",
-                            tier=2,
-                            interstitial_state=STATE_OK,
-                        )
-                except Exception as exc:
-                    self._log(f"CDP helper failed for {domain}: {exc}", "warning")
-
-            # 2B: External Upstream Relay
             upstream = self._get_upstream()
             if upstream is not None and upstream.is_configured() and not incoming_hop:
                 try:
@@ -375,6 +360,7 @@ class RequestRouter:
                         timeout_s=req.timeout_s,
                         proxy=req.proxy,
                         incoming_hop=incoming_hop,
+                        wait_in_seconds=req.wait_in_seconds,
                     )
                     up_state = classify_response(up_res.status, up_res.headers, up_res.body)
                     if up_state == STATE_OK:
@@ -395,6 +381,7 @@ class RequestRouter:
                             transport="upstream",
                             tier=2,
                             interstitial_state=STATE_OK,
+                            content_type=up_res.content_type,
                         )
                 except TransportError as exc:
                     self._log(f"Upstream relay failed for {domain}: {exc}", "warning")
@@ -430,6 +417,7 @@ class RequestRouter:
             diagnostic="Verification Required",
             ticket_id=ticket_id,
             ticket_url=ticket_url,
+            content_type=result.content_type,
         )
 
     def test_domain_connection(self, url: str, timeout_s: float = 15.0) -> dict[str, Any]:
@@ -465,10 +453,10 @@ class RequestRouter:
             current_ip = self._get_egress_ip()
             if current_ip and vault_bundle.egress_ip and current_ip != vault_bundle.egress_ip:
                 verdict = "403 — Network/IP Mismatch"
-            elif vault_bundle.cf_clearance and not self._curl.is_available():
-                verdict = "403 — TLS Profile Mismatch (enable curl_cffi or LAN host)"
             elif res.interstitial_state == STATE_INTERSTITIAL:
                 verdict = "Verification Required"
+            elif vault_bundle.cf_clearance:
+                verdict = "403 — Session/TLS Mismatch (refresh browser session via Web UI)"
             else:
                 verdict = "403 — Access Denied"
             ok = False

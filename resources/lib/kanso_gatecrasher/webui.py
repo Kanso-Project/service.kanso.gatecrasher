@@ -10,7 +10,7 @@ import time
 from typing import Any, Mapping
 from urllib.parse import unquote, urlsplit
 
-from .curl_parser import parse_curl_command
+from .curl_parser import parse_curl_command, parse_netscape_cookies
 from .models import (
     CookieItem,
     SessionBundle,
@@ -82,10 +82,36 @@ _UI_HTML = """<!DOCTYPE html>
       <label>User-Agent (auto-filled from this browser)
         <input id="manual-ua" type="text">
       </label>
+      <label>Browser Profile
+        <select id="manual-profile">
+          <option value="">Auto-detect from User-Agent</option>
+          <option value="chrome">Chrome (Desktop)</option>
+          <option value="chrome_android">Chrome (Android)</option>
+          <option value="edge">Microsoft Edge</option>
+          <option value="firefox">Firefox</option>
+          <option value="safari">Safari (macOS)</option>
+          <option value="safari_ios">Safari (iOS)</option>
+        </select>
+      </label>
+      <label>Sec-CH-UA-Platform (optional)
+        <input id="manual-platform" type="text" placeholder='&quot;Android&quot; or &quot;Windows&quot;'>
+      </label>
     </div>
     <div class="row">
       <button id="import-manual-btn" type="button">Save Manual Session</button>
       <span id="manual-msg" class="msg"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. Netscape cookies.txt &amp; Vault Backup</h2>
+    <p class="hint">Paste Netscape cookies.txt lines (including <code>#HttpOnly_</code>) or export/restore your Session Vault JSON across Kodi devices.</p>
+    <textarea id="netscape-input" rows="4" placeholder="#HttpOnly_.example.com&#9;TRUE&#9;/&#9;TRUE&#9;1893456000&#9;cf_clearance&#9;..."></textarea>
+    <div class="row">
+      <button id="import-netscape-btn" type="button">Import cookies.txt</button>
+      <button id="export-vault-btn" type="button" class="secondary">Export Vault JSON</button>
+      <button id="import-vault-btn" type="button" class="secondary">Restore Vault JSON</button>
+      <span id="netscape-msg" class="msg"></span>
     </div>
   </section>
 
@@ -128,7 +154,7 @@ body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background:
 .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
 .hint, .steps { color: #9ca3af; font-size: 0.9rem; margin: 0 0 10px; }
 .steps { padding-left: 20px; }
-textarea, input[type=text], input[type=password] {
+textarea, input[type=text], input[type=password], select {
   width: 100%; background: #0d1117; color: #e6edf3; border: 1px solid #30363d;
   border-radius: 6px; padding: 8px 10px; font-size: 0.9rem;
 }
@@ -207,10 +233,10 @@ _UI_JS = """(function () {
         span.textContent = label;
         badges.appendChild(span);
       };
-      addBadge(status.curl_cffi_available ? "curl_cffi Active" : "Transport: " + status.active_transport,
-        status.curl_cffi_available ? "ok" : "warn");
+      addBadge(status.http2_available ? "HTTP/2 Active" : "Transport: " + status.active_transport,
+        status.http2_available ? "ok" : "warn");
       addBadge("Cached: " + status.cached_domains_count, status.cached_domains_count > 0 ? "ok" : "");
-      if (status.local_browser_detected) addBadge("Local CDP Ready", "ok");
+      if (status.doh_configured) addBadge("DoH Active", "ok");
       if (status.upstream_configured) addBadge("Upstream Relay", "ok");
 
       const authCard = document.getElementById("auth-card");
@@ -295,6 +321,10 @@ _UI_JS = """(function () {
     if (uaInput && !uaInput.value) {
       uaInput.value = navigator.userAgent || "";
     }
+    const platInput = document.getElementById("manual-platform");
+    if (platInput && !platInput.value && navigator.userAgentData && navigator.userAgentData.platform) {
+      platInput.value = '"' + navigator.userAgentData.platform + '"';
+    }
 
     document.getElementById("save-pin-btn").addEventListener("click", () => {
       const val = (document.getElementById("pin-input").value || "").trim();
@@ -328,6 +358,8 @@ _UI_JS = """(function () {
       const cf = document.getElementById("manual-cf").value.trim();
       const extra = document.getElementById("manual-extra").value.trim();
       const ua = document.getElementById("manual-ua").value.trim();
+      const browserFamily = document.getElementById("manual-profile").value.trim();
+      const secChUaPlatform = document.getElementById("manual-platform").value.trim();
       const cookies = [];
       if (cf) cookies.push({ name: "cf_clearance", value: cf, httpOnly: true, secure: true });
       if (extra) {
@@ -343,13 +375,69 @@ _UI_JS = """(function () {
         const res = await apiFetch("/api/v1/tokens/import", {
           method: "POST",
           headers: authHeaders(),
-          body: JSON.stringify({ url, cookies, userAgent: ua, source: "webui_manual" })
+          body: JSON.stringify({
+            url,
+            cookies,
+            userAgent: ua,
+            browserFamily,
+            secChUaPlatform,
+            source: "webui_manual"
+          })
         });
         setMsg("manual-msg", "Saved " + res.domain + ".", false);
         document.getElementById("manual-cf").value = "";
         refreshAll();
       } catch (e) {
         setMsg("manual-msg", e.message, true);
+      }
+    });
+
+    document.getElementById("import-netscape-btn").addEventListener("click", async () => {
+      const text = document.getElementById("netscape-input").value;
+      const ua = document.getElementById("manual-ua").value.trim();
+      setMsg("netscape-msg", "Importing cookies.txt...", false);
+      try {
+        const res = await apiFetch("/api/v1/tokens/import-netscape", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ cookiesTxt: text, userAgent: ua })
+        });
+        setMsg("netscape-msg", "Imported " + res.cookie_count + " cookies across " + res.imported_count + " domain(s).", false);
+        document.getElementById("netscape-input").value = "";
+        refreshAll();
+      } catch (e) {
+        setMsg("netscape-msg", e.message, true);
+      }
+    });
+
+    document.getElementById("export-vault-btn").addEventListener("click", async () => {
+      setMsg("netscape-msg", "Exporting vault...", false);
+      try {
+        const data = await apiFetch("/api/v1/vault/export", {
+          method: "GET",
+          headers: authHeaders()
+        });
+        document.getElementById("netscape-input").value = JSON.stringify(data, null, 2);
+        setMsg("netscape-msg", "Exported " + (data.domains || []).length + " domain(s) into box above.", false);
+      } catch (e) {
+        setMsg("netscape-msg", e.message, true);
+      }
+    });
+
+    document.getElementById("import-vault-btn").addEventListener("click", async () => {
+      const raw = document.getElementById("netscape-input").value.trim();
+      setMsg("netscape-msg", "Restoring vault...", false);
+      try {
+        const parsed = JSON.parse(raw);
+        const res = await apiFetch("/api/v1/vault/import", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify(parsed)
+        });
+        setMsg("netscape-msg", "Restored " + res.imported_count + " domain(s).", false);
+        refreshAll();
+      } catch (e) {
+        setMsg("netscape-msg", e.message, true);
       }
     });
 
@@ -460,7 +548,6 @@ class WebUIAuth:
         if not raw_host:
             return False, "", "Missing Host header"
 
-        # Parse Host safely
         parsed_host = urlsplit(f"http://{raw_host}")
         h_name = (parsed_host.hostname or "").lower()
         h_port = parsed_host.port or 80
@@ -475,7 +562,6 @@ class WebUIAuth:
 
         origin = (origin_header or "").strip()
         if not origin:
-            # Non-browser callers (Kodi urllib, curl, scripts) omit Origin
             return True, "", ""
 
         if allow_extension_origin and self.is_extension_origin(origin):
@@ -554,6 +640,8 @@ class WebUIHandler:
             cookies=parsed.cookies,
             user_agent=parsed.user_agent,
             sec_ch_ua=parsed.sec_ch_ua,
+            sec_ch_ua_platform=parsed.sec_ch_ua_platform,
+            sec_ch_ua_mobile=parsed.sec_ch_ua_mobile,
             accept_language=parsed.accept_language,
             browser_profile=parsed.browser_profile,
             source="webui_curl",
@@ -609,11 +697,13 @@ class WebUIHandler:
 
         ua = str(payload.get("userAgent") or payload.get("user_agent") or "").strip()
         sec_ch_ua = str(payload.get("secChUa") or payload.get("sec_ch_ua") or "").strip()
+        sec_ch_ua_platform = str(payload.get("secChUaPlatform") or payload.get("sec_ch_ua_platform") or "").strip()
+        sec_ch_ua_mobile = str(payload.get("secChUaMobile") or payload.get("sec_ch_ua_mobile") or "").strip()
         accept_lang = str(payload.get("acceptLanguage") or payload.get("accept_language") or "").strip()
         family = str(payload.get("browserFamily") or payload.get("browser_profile") or "").strip().lower()
         profile = family or infer_browser_profile(ua, sec_ch_ua)
         source = str(payload.get("source") or "extension").strip() or "extension"
-        if source not in ("webui_manual", "webui_curl", "extension"):
+        if source not in ("webui_manual", "webui_curl", "webui_netscape", "extension"):
             source = "extension"
 
         ttl_s = max(60, int(self.router.config.default_ttl_hours) * 3600)
@@ -623,6 +713,8 @@ class WebUIHandler:
             cookies=cookies,
             user_agent=ua,
             sec_ch_ua=sec_ch_ua,
+            sec_ch_ua_platform=sec_ch_ua_platform,
+            sec_ch_ua_mobile=sec_ch_ua_mobile,
             accept_language=accept_lang,
             browser_profile=profile,
             source=source,
@@ -637,6 +729,71 @@ class WebUIHandler:
             "has_cf_clearance": bool(cf_val),
             "browser_profile": profile,
         }
+
+    def handle_import_netscape(self, payload: Any) -> tuple[int, dict[str, Any]]:
+        if not isinstance(payload, dict):
+            return 400, {"status": "error", "message": "Payload must be a JSON object"}
+        raw_txt = str(payload.get("cookiesTxt") or payload.get("cookies_txt") or "").strip()
+        default_domain = str(payload.get("domain") or payload.get("url") or "").strip()
+        parsed_cookies = parse_netscape_cookies(raw_txt, default_domain=default_domain)
+        if not parsed_cookies:
+            return 400, {"status": "error", "message": "No valid cookies found in Netscape cookies.txt"}
+
+        ua = str(payload.get("userAgent") or payload.get("user_agent") or "").strip()
+        family = str(payload.get("browserFamily") or payload.get("browser_profile") or "").strip().lower()
+        profile = family or infer_browser_profile(ua, "")
+        ttl_s = max(60, int(self.router.config.default_ttl_hours) * 3600)
+
+        grouped: dict[str, list[CookieItem]] = {}
+        for ck in parsed_cookies:
+            dom = normalize_domain(ck.domain or default_domain)
+            if not dom:
+                continue
+            grouped.setdefault(dom, []).append(ck)
+
+        if not grouped:
+            return 400, {"status": "error", "message": "Could not determine target domain for cookies"}
+
+        domains_out: list[str] = []
+        total_cookies = 0
+        for dom, items in grouped.items():
+            cf_val = ""
+            for c in items:
+                if c.name == "cf_clearance" and c.value:
+                    cf_val = c.value
+                    break
+            bundle = SessionBundle(
+                domain=dom,
+                cf_clearance=cf_val,
+                cookies=items,
+                user_agent=ua,
+                browser_profile=profile,
+                source="webui_netscape",
+                last_status=200,
+            )
+            self.vault.upsert_domain_session(bundle, default_ttl_seconds=ttl_s)
+            self.vault.resolve_tickets_for_domain(dom)
+            domains_out.append(dom)
+            total_cookies += len(items)
+
+        return 200, {
+            "status": "ok",
+            "imported_count": len(domains_out),
+            "cookie_count": total_cookies,
+            "domains": domains_out,
+        }
+
+    def handle_export_vault(self) -> tuple[int, dict[str, Any]]:
+        data = self.vault.export_vault_dict()
+        return 200, {"status": "ok", **data}
+
+    def handle_import_vault(self, payload: Any) -> tuple[int, dict[str, Any]]:
+        ttl_s = max(60, int(self.router.config.default_ttl_hours) * 3600)
+        try:
+            res = self.vault.import_vault_dict(payload, default_ttl_seconds=ttl_s)
+        except ValueError as exc:
+            return 400, {"status": "error", "message": str(exc)}
+        return 200, {"status": "ok", **res}
 
     def handle_test_domain(self, payload: Any) -> tuple[int, dict[str, Any]]:
         if not isinstance(payload, dict):

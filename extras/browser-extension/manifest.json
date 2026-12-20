@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Kanso Gatecrasher Session Sync",
-  "version": "2.0.0",
-  "description": "One-click browser session sync (HttpOnly cookies + User-Agent) to Kanso Gatecrasher Service.",
+  "version": "2.1.0",
+  "description": "One-click browser session sync (HttpOnly cookies, User-Agent & Client Hints) to Kanso Gatecrasher Service.",
   "permissions": [
     "activeTab",
     "cookies",

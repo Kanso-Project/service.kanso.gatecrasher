@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Upstream /v1 relay transport with loopback & hop-header self-relay loop guards."""
+"""Optional upstream /v1 relay transport with loopback & hop-header loop guards."""
 from __future__ import annotations
 
 import json
 import socket
-import ssl
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from ..header_profiles import create_browser_tls_context
 from ..models import (
     CookieItem,
     DEFAULT_USER_AGENT,
@@ -40,7 +40,7 @@ def is_self_relay(upstream_url: str, local_port: int | None) -> bool:
 
 
 class UpstreamTransport:
-    """Forwards /v1 requests to an external LAN Gatecrasher / FlareSolverr instance."""
+    """Forwards /v1 requests to an optional user-configured external /v1 endpoint."""
 
     name = "upstream"
 
@@ -67,6 +67,7 @@ class UpstreamTransport:
         timeout_s: float | None = None,
         proxy: str | None = None,
         incoming_hop: bool = False,
+        wait_in_seconds: float = 0.0,
     ) -> TransportResult:
         if incoming_hop:
             raise TransportError("Upstream relay aborted: hop header detected (self-relay loop guard)")
@@ -89,6 +90,8 @@ class UpstreamTransport:
             payload["cookies"] = [c.to_dict() for c in cookies if c.name]
         if proxy:
             payload["proxy"] = {"url": proxy}
+        if wait_in_seconds > 0:
+            payload["waitInSeconds"] = min(15, int(wait_in_seconds))
 
         body_bytes = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
@@ -100,10 +103,8 @@ class UpstreamTransport:
             },
             method="POST",
         )
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.load_default_certs()
         opener = urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=ctx),
+            urllib.request.HTTPSHandler(context=create_browser_tls_context()),
             urllib.request.ProxyHandler({}),
         )
         try:
@@ -141,4 +142,5 @@ class UpstreamTransport:
             cookies=out_cookies,
             user_agent=str(soln.get("userAgent") or DEFAULT_USER_AGENT),
             transport_name=self.name,
+            content_type=str(soln.get("contentType") or "text/html"),
         )

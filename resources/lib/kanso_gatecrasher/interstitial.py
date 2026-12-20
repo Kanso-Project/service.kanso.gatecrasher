@@ -17,6 +17,8 @@ _HARD_BLOCK_MARKERS = (
     "sorry, you have been blocked",
     "you have been blocked",
     "access denied |",
+    "cf-error-title",
+    "cf-error-details",
 )
 
 _INTERSTITIAL_MARKERS = (
@@ -31,6 +33,16 @@ _INTERSTITIAL_MARKERS = (
     "attention required! | cloudflare",
     "enable javascript and cookies to continue",
     "challenges.cloudflare.com/turnstile",
+    "cf-challenge-running",
+    "cf-please-wait",
+    "challenge-spinner",
+    "trk_jschal_js",
+    "turnstile-wrapper",
+    "cf-turnstile-response",
+    "attack-box",
+    "ray_id",
+    "lds-ring",
+    "js_info",
 )
 
 

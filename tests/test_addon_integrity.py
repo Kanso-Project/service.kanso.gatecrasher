@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Manifest, settings schema, localization, and packaging integrity tests for service.kanso.gatecrasher."""
+"""Manifest, settings schema, localization, thin-entrypoint, and packaging integrity tests."""
 from __future__ import annotations
 
 import os
@@ -16,7 +16,7 @@ class TestAddonIntegrity(unittest.TestCase):
         root = ET.parse(REPO_ROOT / "addon.xml").getroot()
         self.assertEqual(root.attrib.get("id"), "service.kanso.gatecrasher")
         self.assertEqual(root.attrib.get("name"), "Kanso Gatecrasher Service")
-        self.assertEqual(root.attrib.get("version"), "2.0.0")
+        self.assertEqual(root.attrib.get("version"), "2.1.0")
         self.assertEqual(root.attrib.get("provider-name"), "Kanso Project")
 
         requires = [imp.attrib.get("addon") for imp in root.findall("./requires/import")]
@@ -30,11 +30,15 @@ class TestAddonIntegrity(unittest.TestCase):
         )
         self.assertTrue((REPO_ROOT / "icon.png").is_file())
 
+    def test_thin_kodi_entrypoints(self):
+        for fname in ("service.py", "default.py"):
+            lines = (REPO_ROOT / fname).read_text(encoding="utf-8").splitlines()
+            self.assertLessEqual(len(lines), 15, f"{fname} should be <= 15 lines for kodi-addon-checker")
+
     def test_settings_xml_v1_schema_and_strings_po_parity(self):
         settings_root = ET.parse(REPO_ROOT / "resources" / "settings.xml").getroot()
         self.assertEqual(settings_root.attrib.get("version"), "1")
 
-        # Verify autostart defaults to true on 127.0.0.1 and lan_pin is hidden
         autostart = settings_root.find(".//setting[@id='autostart']")
         self.assertIsNotNone(autostart)
         self.assertEqual(autostart.findtext("default"), "true")
@@ -47,11 +51,17 @@ class TestAddonIntegrity(unittest.TestCase):
         self.assertIsNotNone(lan_pin)
         self.assertEqual(lan_pin.findtext("./control/hidden"), "true")
 
+        enable_http2 = settings_root.find(".//setting[@id='enable_http2']")
+        self.assertIsNotNone(enable_http2)
+        self.assertEqual(enable_http2.findtext("default"), "true")
+
+        doh_url = settings_root.find(".//setting[@id='doh_url']")
+        self.assertIsNotNone(doh_url)
+
         po_text = (REPO_ROOT / "resources" / "language" / "resource.language.en_gb" / "strings.po").read_text(encoding="utf-8")
         po_ids = {int(m) for m in re.findall(r'msgctxt\s+"#(\d+)"', po_text)}
         self.assertTrue(all(30000 <= sid <= 30999 for sid in po_ids))
 
-        # Every numeric label/help/heading in settings.xml must exist in strings.po
         for elem in settings_root.iter():
             for attr in ("label", "help"):
                 val = elem.attrib.get(attr, "")
@@ -78,4 +88,4 @@ class TestAddonIntegrity(unittest.TestCase):
 
     def test_changelog_top_version_matches_addon_xml(self):
         cl_first = (REPO_ROOT / "changelog.txt").read_text(encoding="utf-8").splitlines()[0]
-        self.assertIn("2.0.0", cl_first)
+        self.assertIn("2.1.0", cl_first)

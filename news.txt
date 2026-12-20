@@ -1,10 +1,10 @@
 ================================
-[B]KANSO GATECRASHER v2.0.0[/B]
-Clean-Slate Pure-Python Rewrite
+[B]KANSO GATECRASHER v2.1.0[/B]
+100% Pure-Python HTTP/2 & DoH
 ================================
 
-v2.0.0 Highlights:
-  * 100% pure-Python core safe on Android ARM, Windows, Linux, and macOS
-  * Three-mode runtime: in-process module, local /v1 HTTP proxy, standalone CLI
-  * Guarded curl_cffi + httpx/stdlib transports & WAL SQLite Session Vault
-  * Pure-Python desktop CDP helper, hardened Web UI & local PNG QR import
+v2.1.0 Highlights:
+  * Zero external software, browsers, or native binaries required on Android ARM
+  * Bundled pure-Python HTTP/2 (ALPN h2) with Chrome-aligned framing & headers
+  * Built-in stdlib DNS-over-HTTPS (DoH) resolver with TLS SNI preservation
+  * Netscape cookies.txt import, Vault JSON backup/restore & local PNG QR Web UI

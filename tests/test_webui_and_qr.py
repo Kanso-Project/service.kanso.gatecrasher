@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tests for Web UI CSP/assets, auth/rate-limiting, CORS, cURL/token import, diagnostics & QR PNG."""
+"""Tests for Web UI CSP/assets, auth/rate-limiting, CORS, Netscape/Vault APIs, diagnostics & QR PNG."""
 from __future__ import annotations
 
 import http.client
@@ -37,9 +37,8 @@ def lan_server(tmp_path):
     router = RequestRouter(
         vault=vault,
         session_manager=sessions,
-        config=RouterConfig(prefer_curl_cffi=False, enable_cdp_browser=False),
-        curl_transport=type("NoCffi", (BaseTransport,), {"name": "curl_cffi", "is_available": lambda self: False})(),
-        httpx_transport=type("NoHttpx", (BaseTransport,), {"name": "httpx", "is_available": lambda self: False})(),
+        config=RouterConfig(enable_http2=False),
+        h2_transport=tr,
         stdlib_transport=tr,
     )
     srv = create_server(host="0.0.0.0", port=0, lan_pin="", vault=vault, router=router)
@@ -76,11 +75,13 @@ def test_webui_serves_strict_csp_and_separate_assets(lan_server):
     assert hdrs.get("Content-Security-Policy") == "default-src 'self'"
     assert b"/ui/app.js" in html
     assert b"/ui/style.css" in html
-    assert b"<script>" not in html  # zero inline scripts
+    assert b"<script>" not in html
+    assert b"Netscape cookies.txt" in html
 
     st_js, _, js = _req(port, "GET", "/ui/app.js")
     assert st_js == 200
     assert b"history.replaceState" in js
+    assert b"HTTP/2 Active" in js
 
     st_css, _, css = _req(port, "GET", "/ui/style.css")
     assert st_css == 200
@@ -99,12 +100,10 @@ def test_pair_never_exposes_token_and_auth_rate_limits(lan_server):
     assert pair["auth_required"] is True
     assert token not in raw.decode("utf-8")
 
-    # Unauthenticated import rejected with 401
     payload = json.dumps({"url": "https://example.com/", "cf_clearance": "secret_cf_123"}).encode()
     st_unauth, _, _ = _req(port, "POST", "/api/v1/tokens/import", body=payload)
     assert st_unauth == 401
 
-    # Valid pairing token succeeds
     st_ok, _, raw_ok = _req(
         port,
         "POST",
@@ -115,12 +114,10 @@ def test_pair_never_exposes_token_and_auth_rate_limits(lan_server):
     assert st_ok == 200
     assert json.loads(raw_ok)["domain"] == "example.com"
 
-    # GET /api/v1/domains redacts raw cf_clearance
     st_dom, _, raw_dom = _req(port, "GET", "/api/v1/domains")
     assert st_dom == 200
     assert b"secret_cf_123" not in raw_dom
 
-    # Trigger per-IP failure rate limit (1 prior failure + 9 more = 10 failures -> 11th returns 429)
     for _ in range(9):
         st_bad, _, _ = _req(port, "POST", "/api/v1/tokens/import", body=payload, headers={"X-Gatecrasher-Token": "wrong"})
         assert st_bad == 401
@@ -128,12 +125,61 @@ def test_pair_never_exposes_token_and_auth_rate_limits(lan_server):
     assert st_rl == 429
 
 
+def test_netscape_import_and_authenticated_vault_export_import(lan_server):
+    srv, _ = lan_server
+    port = srv.server_address[1]
+    token = srv.pairing_token
+
+    # Unauthenticated export MUST be rejected (contains raw secrets)
+    st_unauth, _, _ = _req(port, "GET", "/api/v1/vault/export")
+    assert st_unauth == 401
+
+    # Import Netscape cookies.txt
+    netscape_txt = "#HttpOnly_.stream.example\tTRUE\t/\tTRUE\t1893456000\tcf_clearance\tnetscape_tok_777\n"
+    st_ns, _, raw_ns = _req(
+        port,
+        "POST",
+        "/api/v1/tokens/import-netscape",
+        body=json.dumps({"cookiesTxt": netscape_txt}).encode(),
+        headers={"X-Gatecrasher-Token": token},
+    )
+    assert st_ns == 200
+    ns_data = json.loads(raw_ns)
+    assert ns_data["imported_count"] == 1
+    assert ns_data["domains"] == ["stream.example"]
+
+    # Export vault with valid token
+    st_exp, _, raw_exp = _req(
+        port,
+        "GET",
+        "/api/v1/vault/export",
+        headers={"X-Gatecrasher-Token": token},
+    )
+    assert st_exp == 200
+    exported = json.loads(raw_exp)
+    assert exported["schema_version"] == 2
+    assert any(d["domain"] == "stream.example" and d["cf_clearance"] == "netscape_tok_777" for d in exported["domains"])
+
+    # Clear and restore via POST /api/v1/vault/import
+    srv.vault.clear_all()
+    assert srv.vault.count_domain_sessions() == 0
+    st_imp, _, raw_imp = _req(
+        port,
+        "POST",
+        "/api/v1/vault/import",
+        body=json.dumps(exported).encode(),
+        headers={"X-Gatecrasher-Token": token},
+    )
+    assert st_imp == 200
+    assert json.loads(raw_imp)["imported_count"] == 1
+    assert srv.vault.get_domain_session("stream.example").cf_clearance == "netscape_tok_777"
+
+
 def test_extension_cors_preflight_and_domain_diagnostics(lan_server):
     srv, tr = lan_server
     port = srv.server_address[1]
     token = srv.pairing_token
 
-    # MV3 extension OPTIONS preflight allowed for chrome-extension:// and moz-extension://
     st_opt, hdrs_opt, _ = _req(
         port,
         "OPTIONS",
@@ -143,7 +189,6 @@ def test_extension_cors_preflight_and_domain_diagnostics(lan_server):
     assert st_opt == 204
     assert hdrs_opt.get("Access-Control-Allow-Origin") == "moz-extension://1234-5678"
 
-    # Arbitrary web Origin rejected
     st_evil, _, _ = _req(
         port,
         "POST",
@@ -153,7 +198,6 @@ def test_extension_cors_preflight_and_domain_diagnostics(lan_server):
     )
     assert st_evil == 403
 
-    # Import session then test connection: 403 without curl_cffi yields TLS Profile Mismatch
     import_body = json.dumps({"url": "https://protected.example/", "cf_clearance": "tok_9999999999"}).encode()
     st_imp, _, _ = _req(port, "POST", "/api/v1/tokens/import", body=import_body, headers={"X-Gatecrasher-Token": token})
     assert st_imp == 200
@@ -168,7 +212,7 @@ def test_extension_cors_preflight_and_domain_diagnostics(lan_server):
         headers={"X-Gatecrasher-Token": token},
     )
     assert st_test == 200
-    assert "TLS Profile Mismatch" in json.loads(raw_test)["verdict"]
+    assert "Session/TLS Mismatch" in json.loads(raw_test)["verdict"]
 
 
 def test_local_qr_png_generation_stale_pruning_and_udp_probe(tmp_path):
@@ -180,7 +224,7 @@ def test_local_qr_png_generation_stale_pruning_and_udp_probe(tmp_path):
     assert p1.is_file()
     p2 = write_qr_png("http://192.0.2.10:8191/ui?token=second", tmp_path, prune_stale=True)
     assert p2.is_file()
-    assert not p1.exists()  # stale QR pruned
+    assert not p1.exists()
 
     ip = detect_lan_ip()
     assert isinstance(ip, str) and len(ip.split(".")) == 4

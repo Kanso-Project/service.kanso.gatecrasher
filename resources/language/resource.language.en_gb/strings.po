@@ -72,16 +72,12 @@ msgid "Transports & Upstream"
 msgstr "Transports & Upstream"
 
 msgctxt "#30031"
-msgid "Prefer curl_cffi Transport"
-msgstr "Prefer curl_cffi Transport"
+msgid "Enable Native Pure-Python HTTP/2"
+msgstr "Enable Native Pure-Python HTTP/2"
 
 msgctxt "#30032"
-msgid "Enable Local Desktop Browser (CDP)"
-msgstr "Enable Local Desktop Browser (CDP)"
-
-msgctxt "#30033"
-msgid "Custom Browser Executable Path"
-msgstr "Custom Browser Executable Path"
+msgid "DNS-over-HTTPS Endpoint (Optional)"
+msgstr "DNS-over-HTTPS Endpoint (Optional)"
 
 msgctxt "#30034"
 msgid "Enable Upstream /v1 Relay"
@@ -96,16 +92,12 @@ msgid "Upstream Timeout (seconds)"
 msgstr "Upstream Timeout (seconds)"
 
 msgctxt "#30041"
-msgid "Use curl_cffi browser TLS impersonation when available; falls back safely to pure Python on Android ARM."
-msgstr "Use curl_cffi browser TLS impersonation when available; falls back safely to pure Python on Android ARM."
+msgid "Use bundled pure-Python HTTP/2 over Kodi OpenSSL with Chrome-aligned framing; falls back to HTTP/1.1 automatically."
+msgstr "Use bundled pure-Python HTTP/2 over Kodi OpenSSL with Chrome-aligned framing; falls back to HTTP/1.1 automatically."
 
 msgctxt "#30042"
-msgid "Use a locally installed desktop Chromium browser over CDP when available (Windows/Linux/macOS)."
-msgstr "Use a locally installed desktop Chromium browser over CDP when available (Windows/Linux/macOS)."
-
-msgctxt "#30043"
-msgid "Optional full path to Chrome, Chromium, Brave, or Edge executable."
-msgstr "Optional full path to Chrome, Chromium, Brave, or Edge executable."
+msgid "Optional pure-Python DoH JSON resolver URL (e.g. https://cloudflare-dns.com/dns-query) to bypass ISP DNS blocks."
+msgstr "Optional pure-Python DoH JSON resolver URL (e.g. https://cloudflare-dns.com/dns-query) to bypass ISP DNS blocks."
 
 msgctxt "#30044"
 msgid "Forward unresolved challenges to a LAN Gatecrasher CLI host or compatible /v1 server."

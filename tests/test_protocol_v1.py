@@ -7,7 +7,7 @@ import json
 import threading
 import pytest
 
-from kanso_gatecrasher.models import CookieItem, MAX_INBOUND_BODY_BYTES
+from kanso_gatecrasher.models import CookieItem, MAX_INBOUND_BODY_BYTES, VERSION
 from kanso_gatecrasher.router import RequestRouter, RouterConfig
 from kanso_gatecrasher.server import create_server
 from kanso_gatecrasher.sessions import SessionManager
@@ -25,7 +25,19 @@ class _MockTransport(BaseTransport):
     def is_available(self) -> bool:
         return True
 
-    def fetch(self, url, method="GET", headers=None, cookies=None, post_data=None, timeout_s=30.0, proxy=None, browser_profile="chrome", max_bytes=4194304):
+    def fetch(
+        self,
+        url,
+        method="GET",
+        headers=None,
+        cookies=None,
+        post_data=None,
+        timeout_s=30.0,
+        proxy=None,
+        browser_profile="chrome",
+        max_bytes=4194304,
+        doh_resolver=None,
+    ):
         self.calls.append({
             "url": url,
             "method": method,
@@ -34,17 +46,19 @@ class _MockTransport(BaseTransport):
             "post_data": post_data,
             "timeout_s": timeout_s,
             "proxy": proxy,
+            "browser_profile": browser_profile,
         })
         if self.next_result is not None:
             return self.next_result
         return TransportResult(
             url=url,
             status=200,
-            headers={"Content-Type": "text/html"},
+            headers={"Content-Type": "text/html; charset=utf-8"},
             body="<html>ok</html>",
             cookies=[CookieItem(name="cf_clearance", value="tok_secret_123456", domain="example.com", httpOnly=True, secure=True)],
             user_agent="MockBrowser/1.0",
             transport_name="mock",
+            content_type="text/html",
         )
 
 
@@ -56,9 +70,8 @@ def live_server(tmp_path):
     router = RequestRouter(
         vault=vault,
         session_manager=sessions,
-        config=RouterConfig(prefer_curl_cffi=True, enable_cdp_browser=False),
-        curl_transport=mock_tr,
-        httpx_transport=mock_tr,
+        config=RouterConfig(enable_http2=True),
+        h2_transport=mock_tr,
         stdlib_transport=mock_tr,
     )
     srv = create_server(host="127.0.0.1", port=0, vault=vault, router=router)
@@ -94,19 +107,22 @@ def test_health_endpoint_capabilities(live_server):
     assert status == 200
     data = json.loads(raw)
     assert data["status"] == "ok"
-    assert data["version"] == "2.0.0"
-    assert "curl_cffi_available" in data
+    assert data["version"] == VERSION == "2.1.0"
+    assert data["http2_available"] is True
+    assert "doh_configured" in data
     assert "cached_domains_count" in data
+    assert "curl_cffi_available" not in data
+    assert "local_browser_detected" not in data
     assert headers.get("Cache-Control") == "no-store"
     assert headers.get("X-Content-Type-Options") == "nosniff"
     assert headers.get("X-Frame-Options") == "DENY"
 
 
-def test_v1_request_get_and_post_and_return_only_cookies(live_server):
+def test_v1_request_get_post_smart_timeout_and_content_type(live_server):
     srv, mock_tr = live_server
     port = srv.server_address[1]
 
-    # request.get with maxTimeout (ms -> s) & dict proxy
+    # request.get with maxTimeout in ms (15000 -> 15.0s) & dict proxy
     payload = json.dumps({
         "cmd": "request.get",
         "url": "https://example.com/page",
@@ -120,22 +136,25 @@ def test_v1_request_get_and_post_and_return_only_cookies(live_server):
     data = json.loads(raw)
     assert data["status"] == "ok"
     assert data["solution"]["response"] == "<html>ok</html>"
+    assert data["solution"]["contentType"] == "text/html"
     assert data["solution"]["userAgent"] == "MockBrowser/1.0"
     assert any(c["name"] == "cf_clearance" for c in data["solution"]["cookies"])
     assert mock_tr.calls[-1]["timeout_s"] == 15.0
     assert mock_tr.calls[-1]["proxy"] == "http://u:secret@192.0.2.50:8080"
 
-    # request.post sets application/x-www-form-urlencoded & honors returnOnlyCookies=True
+    # request.post with maxTimeout in seconds (30 -> 30.0s) & returnOnlyCookies=True
     post_payload = json.dumps({
         "cmd": "request.post",
         "url": "https://example.com/submit",
         "postData": "a=1&b=2",
+        "maxTimeout": 30,
         "returnOnlyCookies": True,
     }).encode("utf-8")
     status2, _, raw2 = _http_req(port, "POST", "/v1", body=post_payload, headers={"Content-Type": "application/json"})
     assert status2 == 200
     data2 = json.loads(raw2)
     assert data2["solution"]["response"] == ""
+    assert mock_tr.calls[-1]["timeout_s"] == 30.0
     assert mock_tr.calls[-1]["method"] == "POST"
     assert mock_tr.calls[-1]["post_data"] == "a=1&b=2"
     assert mock_tr.calls[-1]["headers"].get("Content-Type") == "application/x-www-form-urlencoded"
@@ -145,17 +164,14 @@ def test_v1_sessions_lifecycle_and_cookie_persistence(live_server):
     srv, mock_tr = live_server
     port = srv.server_address[1]
 
-    # create
     st, _, raw = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "sessions.create", "session": "s1"}).encode())
     assert st == 200
     assert json.loads(raw)["session"] == "s1"
 
-    # list
     st, _, raw = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "sessions.list"}).encode())
     assert st == 200
     assert "s1" in json.loads(raw)["sessions"]
 
-    # request using session saves cookies and replays on next request
     mock_tr.next_result = TransportResult(
         url="https://session-site.example/step1",
         status=200,
@@ -171,7 +187,6 @@ def test_v1_sessions_lifecycle_and_cookie_persistence(live_server):
     )
     assert st == 200
 
-    # Clear domain vault so we verify named_sessions alone replays sid_cookie
     srv.vault.invalidate_domain_session("session-site.example")
     mock_tr.next_result = TransportResult(url="https://session-site.example/step2", status=200, body="step2", cookies=[])
     st, _, _ = _http_req(
@@ -184,7 +199,6 @@ def test_v1_sessions_lifecycle_and_cookie_persistence(live_server):
     sent_names = {c.name for c in mock_tr.calls[-1]["cookies"]}
     assert "sid_cookie" in sent_names
 
-    # destroy
     st, _, _ = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "sessions.destroy", "session": "s1"}).encode())
     assert st == 200
     st, _, raw = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "sessions.list"}).encode())
@@ -195,12 +209,10 @@ def test_v1_rejects_bad_url_schemes_oversized_body_and_csrf_origin(live_server):
     srv, _ = live_server
     port = srv.server_address[1]
 
-    # file:// scheme rejected
     st, _, raw = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "request.get", "url": "file:///etc/passwd"}).encode())
     assert st == 400
     assert json.loads(raw)["status"] == "error"
 
-    # Cross-origin browser Origin on POST /v1 rejected
     st, _, _ = _http_req(
         port,
         "POST",
@@ -210,7 +222,6 @@ def test_v1_rejects_bad_url_schemes_oversized_body_and_csrf_origin(live_server):
     )
     assert st == 403
 
-    # Oversized Content-Length rejected with 413
     st, _, _ = _http_req(
         port,
         "POST",

@@ -1,197 +1,167 @@
 # -*- coding: utf-8 -*-
-"""Tests for curl_cffi, httpx, stdlib, and upstream transports + Android noexec fallback."""
+"""Tests for pure-Python H2Transport, StdlibTransport, DoHResolver, and UpstreamTransport."""
 from __future__ import annotations
 
-from enum import Enum
-from http.cookiejar import Cookie, CookieJar
-import sys
-import types
+import base64
+import gzip
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import threading
 import pytest
 
-from kanso_gatecrasher.models import CookieItem, GatecrasherRequest
-from kanso_gatecrasher.router import RequestRouter, RouterConfig
-from kanso_gatecrasher.sessions import SessionManager
-from kanso_gatecrasher.transports import curl_cffi_transport as cffi_mod
-from kanso_gatecrasher.transports import httpx_transport as httpx_mod
-from kanso_gatecrasher.transports.base import TransportError
+from kanso_gatecrasher.doh import DoHResolver
+from kanso_gatecrasher.models import CookieItem
+from kanso_gatecrasher.transports.base import TransportError, decode_or_b64_body, is_binary_content_type
+from kanso_gatecrasher.transports.h2_transport import (
+    CHROME_H2_SETTINGS,
+    CHROME_H2_WINDOW_UPDATE,
+    H2Transport,
+    _parse_set_cookie_headers,
+)
+from kanso_gatecrasher.transports.stdlib_transport import StdlibTransport
 from kanso_gatecrasher.transports.upstream_transport import UpstreamTransport, is_self_relay
-from kanso_gatecrasher.vault import SessionVault
 
 
-class _FakeBrowserType(str, Enum):
-    chrome124 = "chrome124"
-    chrome131 = "chrome131"
-    chrome131_android = "chrome131_android"
-    firefox135 = "firefox135"
-    safari180 = "safari180"
-    edge101 = "edge101"
+def _start_local_http_server():
+    captured: list[dict] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_GET(self):  # noqa: N802
+            captured.append({
+                "path": self.path,
+                "headers": list(self.headers.items()),
+            })
+            if self.path == "/gzip":
+                payload = gzip.compress(b"<html>gzipped hello</html>")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Set-Cookie", "cf_clearance=tok_h2_123456; Path=/; HttpOnly; Secure")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+
+            if self.path == "/pdf":
+                pdf_bytes = b"%PDF-1.7\x00\xff\xfeBINARY"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Length", str(len(pdf_bytes)))
+                self.end_headers()
+                self.wfile.write(pdf_bytes)
+                return
+
+            body = b"<html>plain ok</html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = HTTPServer(("127.0.0.1", 0), _Handler)
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    return srv, t, captured
 
 
-def test_android_noexec_oserror_fallback_to_pure_python(monkeypatch, tmp_path):
-    cffi_mod._reset_probe_cache()
-    httpx_mod._reset_probe_cache()
+def test_h2_chrome_settings_and_set_cookie_parser():
+    assert CHROME_H2_WINDOW_UPDATE == 15663105
+    assert len(CHROME_H2_SETTINGS) == 4
+    assert 65536 in CHROME_H2_SETTINGS.values()
+    assert 6291456 in CHROME_H2_SETTINGS.values()
 
-    real_import = __import__
+    cookies = _parse_set_cookie_headers(
+        [
+            "cf_clearance=abc=123; Domain=.example.com; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=None",
+            "pref=dark; Path=/anime",
+        ],
+        fallback_domain="example.com",
+    )
+    assert len(cookies) == 2
+    cf = cookies[0]
+    assert cf.name == "cf_clearance"
+    assert cf.value == "abc=123"
+    assert cf.httpOnly is True
+    assert cf.secure is True
+    assert cf.sameSite == "None"
+    assert cf.expires > 0
+    assert cookies[1].domain == "example.com"
+    assert cookies[1].path == "/anime"
 
-    def _failing_import(name, *args, **kwargs):
-        if name == "curl_cffi" or name.startswith("curl_cffi."):
-            raise OSError("dlopen failed: library mounted noexec on Android ARM")
-        if name == "httpx":
-            raise ImportError("httpx not installed")
-        return real_import(name, *args, **kwargs)
 
-    monkeypatch.setattr("builtins.__import__", _failing_import)
-
-    vault = SessionVault(data_dir=tmp_path)
+def test_h2_transport_falls_back_cleanly_for_http_and_stdlib_handles_gzip_and_binary():
+    srv, t, captured = _start_local_http_server()
+    port = srv.server_address[1]
     try:
-        router = RequestRouter(vault=vault, session_manager=SessionManager(vault))
-        caps = router.get_capabilities()
-        assert caps["curl_cffi_available"] is False
-        assert caps["active_transport"] == "stdlib"
+        h2 = H2Transport()
+        assert h2.is_available() is True
+
+        # Plain http:// automatically delegates to StdlibTransport with browser-ordered headers
+        res_gz = h2.fetch(f"http://127.0.0.1:{port}/gzip", browser_profile="chrome")
+        assert res_gz.status == 200
+        assert res_gz.body == "<html>gzipped hello</html>"
+        assert res_gz.content_type == "text/html"
+        assert any(c.name == "cf_clearance" and c.httpOnly for c in res_gz.cookies)
+
+        sent_names = [k.lower() for k, _ in captured[-1]["headers"]]
+        assert "user-agent" in sent_names
+        assert "accept" in sent_names
+        assert "sec-fetch-dest" in sent_names
+
+        # Binary PDF returned as base64 without UTF-8 corruption
+        res_pdf = StdlibTransport().fetch(f"http://127.0.0.1:{port}/pdf")
+        assert res_pdf.status == 200
+        assert res_pdf.content_type == "application/pdf"
+        assert is_binary_content_type(res_pdf.content_type) is True
+        assert base64.b64decode(res_pdf.body) == b"%PDF-1.7\x00\xff\xfeBINARY"
     finally:
-        vault.close()
-        cffi_mod._reset_probe_cache()
-        httpx_mod._reset_probe_cache()
+        srv.shutdown()
+        t.join(timeout=3.0)
+        srv.server_close()
 
 
-def test_curl_cffi_profile_selection_impersonate_fallback_streaming_and_rest_attrs(monkeypatch):
-    cffi_mod._reset_probe_cache()
+def test_decode_or_b64_body_handles_text_and_binary():
+    ctype, txt = decode_or_b64_body(b"hello world", "text/plain; charset=utf-8")
+    assert ctype == "text/plain"
+    assert txt == "hello world"
 
-    class _FakeImpersonateError(Exception):
-        pass
-
-    _FakeImpersonateError.__name__ = "ImpersonateError"
-
-    sessions_closed = []
-    impersonate_attempts = []
-
-    class _FakeResponse:
-        def __init__(self, url: str) -> None:
-            self.url = url
-            self.status_code = 200
-            self.headers = {"Content-Type": "text/html"}
-            self.encoding = "utf-8"
-            jar = CookieJar()
-            ck = Cookie(
-                version=0,
-                name="cf_clearance",
-                value="val_abc",
-                port=None,
-                port_specified=False,
-                domain="example.com",
-                domain_specified=True,
-                domain_initial_dot=False,
-                path="/",
-                path_specified=True,
-                secure=True,
-                expires=1999999999,
-                discard=False,
-                comment=None,
-                comment_url=None,
-                rest={"HttpOnly": "True", "SameSite": "Lax"},
-                rfc2109=False,
-            )
-            jar.set_cookie(ck)
-            self.cookies = types.SimpleNamespace(jar=jar)
-
-        def iter_content(self, chunk_size=65536):
-            yield b"A" * 50
-            yield b"B" * 50
-            yield b"C" * 50
-
-        def close(self):
-            pass
-
-    class _FakeSession:
-        def __init__(self, **kwargs):
-            self.impersonate = kwargs.get("impersonate")
-            impersonate_attempts.append(self.impersonate)
-
-        def request(self, **kwargs):
-            if self.impersonate == "chrome131":
-                raise _FakeImpersonateError("unsupported target in older build")
-            return _FakeResponse(kwargs["url"])
-
-        def close(self):
-            sessions_closed.append(self.impersonate)
-
-    fake_cffi_req = types.SimpleNamespace(BrowserType=_FakeBrowserType, Session=_FakeSession)
-    fake_cffi_exc = types.SimpleNamespace(ImpersonateError=_FakeImpersonateError)
-    monkeypatch.setattr(cffi_mod, "_load_curl_cffi", lambda log_fn=None: (fake_cffi_req, fake_cffi_exc))
-
-    target, family = cffi_mod.select_impersonate_profile(
-        user_agent="Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36",
-        cffi_requests=fake_cffi_req,
-    )
-    assert target == "chrome131"
-    assert family == "chrome"
-
-    transport = cffi_mod.CurlCffiTransport()
-    res = transport.fetch(
-        url="https://example.com/test",
-        headers={"User-Agent": "Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36"},
-        max_bytes=80,
-    )
-    # First tried chrome131 -> ImpersonateError -> retried with family alias "chrome"
-    assert impersonate_attempts == ["chrome131", "chrome"]
-    assert sessions_closed == ["chrome131", "chrome"]
-    # Streaming cap enforced at 80 bytes
-    assert len(res.body) == 80
-    assert res.body.startswith("A" * 50 + "B" * 30)
-    # Case-insensitive HttpOnly / SameSite extraction
-    assert len(res.cookies) == 1
-    assert res.cookies[0].httpOnly is True
-    assert res.cookies[0].sameSite == "Lax"
-    cffi_mod._reset_probe_cache()
+    btype, b64 = decode_or_b64_body(b"\x89PNG\r\n", "image/png")
+    assert btype == "image/png"
+    assert base64.b64decode(b64) == b"\x89PNG\r\n"
 
 
-def test_httpx_transport_streaming_cap_and_client_close(monkeypatch):
-    httpx_mod._reset_probe_cache()
-    closed = []
+def test_doh_resolver_validation_cache_and_fallback(monkeypatch):
+    with pytest.raises(ValueError, match="https://"):
+        DoHResolver("http://192.0.2.53/dns-query")
 
-    class _FakeStreamResp:
-        url = "https://example.com/h2"
-        status_code = 200
-        headers = {"Content-Type": "text/plain"}
-        encoding = "utf-8"
-        cookies = {"sid": "xyz"}
+    resolver = DoHResolver("https://dns.example/dns-query")
+    # Localhost and IP literals bypass remote DoH query
+    assert resolver.resolve_host("127.0.0.1") == "127.0.0.1"
+    assert resolver.resolve_host("localhost") == "localhost"
 
-        def __enter__(self):
-            return self
+    calls: list[tuple[str, str]] = []
 
-        def __exit__(self, *args):
-            return None
+    def _fake_query(hostname: str, rr_type: str):
+        calls.append((hostname, rr_type))
+        if hostname == "anime.example" and rr_type == "A":
+            return "192.0.2.42", 120
+        return None
 
-        def iter_bytes(self, chunk_size=65536):
-            yield b"0123456789"
-            yield b"abcdefghij"
+    monkeypatch.setattr(resolver, "_query_record", _fake_query)
 
-    class _FakeHttpxClient:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
+    # First resolution hits DoH, second hits bounded TTL cache
+    assert resolver.resolve_host("anime.example") == "192.0.2.42"
+    assert resolver.resolve_host("anime.example") == "192.0.2.42"
+    assert calls == [("anime.example", "A")]
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            closed.append(True)
-
-        def stream(self, method, url, **kwargs):
-            return _FakeStreamResp()
-
-    fake_httpx = types.SimpleNamespace(Client=_FakeHttpxClient)
-    monkeypatch.setattr(httpx_mod, "_load_httpx", lambda: (fake_httpx, True))
-
-    tr = httpx_mod.HttpxTransport()
-    assert tr.is_available() is True
-    assert tr.is_http2_available() is True
-    res = tr.fetch("https://example.com/h2", max_bytes=12)
-    assert res.body == "0123456789ab"
-    assert closed == [True]
-    httpx_mod._reset_probe_cache()
+    # Unknown host fails gracefully to None (caller falls back to system DNS)
+    assert resolver.resolve_host("missing.example") is None
 
 
-def test_upstream_self_relay_and_hop_guards():
+def test_upstream_self_relay_hop_guards_and_wait_in_seconds():
     assert is_self_relay("http://127.0.0.1:8191/v1", 8191) is True
     assert is_self_relay("http://localhost:8191/v1", 8191) is True
     assert is_self_relay("http://192.0.2.10:8191/v1", 8191) is False
@@ -204,4 +174,48 @@ def test_upstream_self_relay_and_hop_guards():
     up_remote = UpstreamTransport("http://192.0.2.10:8191/v1", local_port=8191)
     assert up_remote.is_configured() is True
     with pytest.raises(TransportError, match="hop header"):
-        up_remote.forward("https://example.com/", incoming_hop=True)
+        up_remote.forward("https://example.com/", incoming_hop=True, wait_in_seconds=5)
+
+    # Exercise live loopback upstream relay with waitInSeconds forwarding
+    received_payloads: list[dict] = []
+
+    class _MockUpstream(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            received_payloads.append(body)
+            resp_data = json.dumps({
+                "status": "ok",
+                "solution": {
+                    "url": body["url"],
+                    "status": 200,
+                    "headers": {"Content-Type": "text/html"},
+                    "response": "<html>from upstream</html>",
+                    "cookies": [CookieItem(name="cf_clearance", value="up_tok", domain="example.com").to_dict()],
+                    "userAgent": "UpstreamUA",
+                    "contentType": "text/html",
+                },
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp_data)))
+            self.end_headers()
+            self.wfile.write(resp_data)
+
+    srv = HTTPServer(("127.0.0.1", 0), _MockUpstream)
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        up = UpstreamTransport(f"http://127.0.0.1:{srv.server_address[1]}/v1", local_port=8191)
+        res = up.forward("https://example.com/test", wait_in_seconds=4)
+        assert res.status == 200
+        assert res.body == "<html>from upstream</html>"
+        assert res.content_type == "text/html"
+        assert received_payloads[0]["waitInSeconds"] == 4
+    finally:
+        srv.shutdown()
+        t.join(timeout=3.0)
+        srv.server_close()

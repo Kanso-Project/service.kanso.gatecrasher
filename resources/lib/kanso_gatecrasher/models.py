@@ -7,12 +7,11 @@ import re
 from typing import Any, Mapping
 from urllib.parse import quote, urlsplit
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 # C-37 32-bit Android ARM memory safety bounds
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # 4 MiB
 MAX_INBOUND_BODY_BYTES = 1 * 1024 * 1024  # 1 MiB
-MAX_WS_MESSAGE_BYTES = 6 * 1024 * 1024  # 6 MiB
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -218,21 +217,21 @@ def normalize_proxy(proxy: Any) -> tuple[str | None, str]:
 
 
 def clamp_timeout_seconds(
-    max_timeout_ms: Any,
+    max_timeout_raw: Any,
     default_s: float = 30.0,
     min_s: float = 1.0,
     max_s: float = 120.0,
 ) -> float:
-    """Convert FlareSolverr maxTimeout (ms) into clamped float seconds."""
-    if max_timeout_ms is None or max_timeout_ms == "":
+    """Auto-normalize FlareSolverr maxTimeout (<1000 = seconds, >=1000 = ms) into clamped float seconds."""
+    if max_timeout_raw is None or max_timeout_raw == "":
         return float(default_s)
     try:
-        ms = float(max_timeout_ms)
+        val = float(max_timeout_raw)
     except (TypeError, ValueError):
         return float(default_s)
-    if ms <= 0:
+    if val <= 0:
         return float(default_s)
-    sec = ms / 1000.0
+    sec = val if val < 1000.0 else (val / 1000.0)
     return float(max(min_s, min(max_s, sec)))
 
 
@@ -302,9 +301,11 @@ class SessionBundle:
     cookies: list[CookieItem] = field(default_factory=list)
     user_agent: str = ""
     sec_ch_ua: str = ""
+    sec_ch_ua_platform: str = ""
+    sec_ch_ua_mobile: str = ""
     accept_language: str = ""
     browser_profile: str = "chrome"
-    source: str = "curl_cffi"
+    source: str = "h2"
     egress_ip: str = ""
     created_at: int = 0
     last_verified_at: int = 0
@@ -320,6 +321,8 @@ class SessionBundle:
             "cookie_count": len(self.cookies),
             "cookie_names": [c.name for c in self.cookies if c.name],
             "user_agent": self.user_agent,
+            "sec_ch_ua_platform": self.sec_ch_ua_platform,
+            "sec_ch_ua_mobile": self.sec_ch_ua_mobile,
             "browser_profile": self.browser_profile,
             "source": self.source,
             "created_at": self.created_at,
@@ -340,6 +343,7 @@ class GatecrasherRequest:
     session_ttl_minutes: int | None = None
     return_only_cookies: bool = False
     timeout_s: float = 30.0
+    wait_in_seconds: float = 0.0
     proxy: str | None = None
     proxy_redacted: str = ""
     kanso_mode: str = "auto"
@@ -361,3 +365,4 @@ class GatecrasherResponse:
     diagnostic: str = ""
     ticket_id: str = ""
     ticket_url: str = ""
+    content_type: str = "text/html"

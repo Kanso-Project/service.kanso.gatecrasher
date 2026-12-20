@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Pure-Python Bash and Windows CMD 'Copy as cURL' parser."""
+"""Pure-Python Bash/CMD 'Copy as cURL' and Netscape cookies.txt parsers."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -19,6 +19,8 @@ class ParsedCurl:
     cf_clearance: str = ""
     user_agent: str = ""
     sec_ch_ua: str = ""
+    sec_ch_ua_platform: str = ""
+    sec_ch_ua_mobile: str = ""
     accept_language: str = ""
     browser_profile: str = "chrome"
 
@@ -264,11 +266,17 @@ def parse_curl_command(raw_text: str) -> ParsedCurl:
     cf_clearance = merged_cookies["cf_clearance"].value if "cf_clearance" in merged_cookies else ""
 
     sec_ch_ua = ""
+    sec_ch_ua_platform = ""
+    sec_ch_ua_mobile = ""
     accept_language = ""
     for k, v in headers.items():
         low = k.lower()
         if low == "sec-ch-ua":
             sec_ch_ua = v
+        elif low == "sec-ch-ua-platform":
+            sec_ch_ua_platform = v
+        elif low == "sec-ch-ua-mobile":
+            sec_ch_ua_mobile = v
         elif low == "accept-language":
             accept_language = v
         elif low == "user-agent" and not user_agent:
@@ -285,6 +293,54 @@ def parse_curl_command(raw_text: str) -> ParsedCurl:
         cf_clearance=cf_clearance,
         user_agent=user_agent,
         sec_ch_ua=sec_ch_ua,
+        sec_ch_ua_platform=sec_ch_ua_platform,
+        sec_ch_ua_mobile=sec_ch_ua_mobile,
         accept_language=accept_language,
         browser_profile=browser_profile,
     )
+
+
+def parse_netscape_cookies(raw_text: str, default_domain: str = "") -> list[CookieItem]:
+    """Parse standard 7-column Netscape cookies.txt text (including #HttpOnly_ lines)."""
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return []
+    fallback_dom = normalize_domain(default_domain) if default_domain else ""
+    items: list[CookieItem] = []
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        http_only = False
+        if line.startswith("#HttpOnly_"):
+            http_only = True
+            line = line[len("#HttpOnly_") :]
+        elif line.startswith("#"):
+            continue
+
+        parts = line.split("\t")
+        if len(parts) < 7:
+            continue
+        dom_raw, _flag, path_raw, secure_raw, expires_raw, name_raw = parts[:6]
+        value_raw = "\t".join(parts[6:])
+        name = name_raw.strip()
+        if not name:
+            continue
+        domain = dom_raw.strip() or fallback_dom
+        path = path_raw.strip() or "/"
+        secure = secure_raw.strip().lower() in ("true", "1", "yes")
+        try:
+            expires = int(float(expires_raw.strip())) if expires_raw.strip() else 0
+        except ValueError:
+            expires = 0
+        items.append(
+            CookieItem(
+                name=name,
+                value=value_raw.strip(),
+                domain=domain,
+                path=path,
+                expires=expires,
+                httpOnly=http_only or (name == "cf_clearance"),
+                secure=secure,
+            )
+        )
+    return items

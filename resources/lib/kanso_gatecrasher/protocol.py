@@ -118,6 +118,11 @@ class ProtocolHandler:
 
         timeout_s = clamp_timeout_seconds(payload.get("maxTimeout"), default_s=30.0)
         return_only_cookies = bool(payload.get("returnOnlyCookies", False))
+        raw_wait = payload.get("waitInSeconds", 0)
+        try:
+            wait_in_seconds = max(0.0, min(15.0, float(raw_wait or 0)))
+        except (TypeError, ValueError):
+            wait_in_seconds = 0.0
 
         raw_headers = payload.get("headers")
         headers: dict[str, str] = {}
@@ -160,6 +165,7 @@ class ProtocolHandler:
             session_ttl_minutes=session_ttl,
             return_only_cookies=return_only_cookies,
             timeout_s=timeout_s,
+            wait_in_seconds=wait_in_seconds,
             proxy=proxy_url,
             proxy_redacted=proxy_redacted,
             kanso_mode=kanso_mode,
@@ -186,6 +192,7 @@ class ProtocolHandler:
                         "response": "" if return_only_cookies else res.response,
                         "cookies": [c.to_dict() for c in res.cookies],
                         "userAgent": res.user_agent,
+                        "contentType": res.content_type,
                     },
                 },
             )
@@ -197,6 +204,7 @@ class ProtocolHandler:
             "response": "" if return_only_cookies else res.response,
             "cookies": [c.to_dict() for c in res.cookies],
             "userAgent": res.user_agent,
+            "contentType": res.content_type,
         }
         return 200, _ok_payload(
             start_ms,
