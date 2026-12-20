@@ -161,6 +161,7 @@ textarea, input[type=text], input[type=password], select {
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-bottom: 10px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: #c9d1d9; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.row input[type=text], .row input[type=password] { flex: 1; min-width: 240px; width: auto; }
 button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: 600; }
 button.secondary { background: #30363d; }
 button.danger { background: #da3633; padding: 5px 10px; font-size: 0.8rem; }
@@ -253,6 +254,15 @@ _UI_JS = """(function () {
           domData.pending_tickets.map((t) => t.domain).join(", ");
       }
 
+      function formatRemainingTtl(expiresAt) {
+        if (!expiresAt) return "";
+        const rem = Math.floor(expiresAt - (Date.now() / 1000));
+        if (rem <= 0) return "expired";
+        const hrs = Math.floor(rem / 3600);
+        const mins = Math.floor((rem % 3600) / 60);
+        return hrs > 0 ? (hrs + "h " + mins + "m left") : (mins + "m left");
+      }
+
       const tbody = document.getElementById("domains-tbody");
       tbody.textContent = "";
       for (const item of (domData.domains || [])) {
@@ -262,7 +272,10 @@ _UI_JS = """(function () {
         const tdProf = document.createElement("td");
         tdProf.textContent = (item.browser_profile || "chrome") + " / " + (item.source || "");
         const tdStat = document.createElement("td");
-        tdStat.textContent = item.expired ? "Expired" : (item.has_cf_clearance ? "Session Cached" : "Cookies Cached");
+        const baseStat = item.expired ? "Expired" : (item.has_cf_clearance ? "Session Cached" : "Cookies Cached");
+        const cnt = Number(item.cookie_count || 0);
+        const ttlTxt = item.expired ? "" : formatRemainingTtl(item.expires_at);
+        tdStat.textContent = baseStat + " (" + cnt + " cookie" + (cnt === 1 ? "" : "s") + (ttlTxt ? ", " + ttlTxt : "") + ")";
         const tdAct = document.createElement("td");
 
         const btnTest = document.createElement("button");
@@ -310,6 +323,7 @@ _UI_JS = """(function () {
         body: JSON.stringify({ url })
       });
       setMsg("test-result", res.domain + ": " + res.verdict + " (" + res.transport + ")", !res.ok);
+      refreshAll();
     } catch (e) {
       setMsg("test-result", e.message, true);
     }

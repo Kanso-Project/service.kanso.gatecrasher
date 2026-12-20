@@ -44,21 +44,51 @@
   function getCookiesQuery(details) {
     return new Promise((resolve) => {
       try {
-        const res = ext.cookies.getAll(details, (cookies) => resolve(cookies || []));
-        if (res && typeof res.then === "function") res.then(resolve).catch(() => resolve([]));
+        if (typeof browser !== "undefined" && browser.cookies && browser.cookies.getAll) {
+          browser.cookies.getAll(details)
+            .then((cookies) => resolve(cookies || []))
+            .catch(() => resolve([]));
+        } else {
+          const res = ext.cookies.getAll(details, (cookies) => resolve(cookies || []));
+          if (res && typeof res.then === "function") res.then((c) => resolve(c || [])).catch(() => resolve([]));
+        }
       } catch (_) {
         resolve([]);
       }
     });
   }
 
-  function toMatchPattern(rawUrl) {
-    // WebExtension match patterns MUST NOT include a port number (e.g. http://192.0.2.10/*)
+  function isIpOrLocal(hostname) {
+    const h = (hostname || "").toLowerCase();
+    if (!h || h === "localhost" || h.includes(":")) return true;
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
+  }
+
+  function parentDomain(hostname) {
+    const clean = (hostname || "").toLowerCase().replace(/^www\./, "");
+    const parts = clean.split(".");
+    if (parts.length <= 2) return clean;
+    // Preserve common 2-part public suffixes like .com.ro / .co.uk
+    const lastTwo = parts.slice(-2).join(".");
+    const multiPart = new Set(["co.uk", "org.uk", "ac.uk", "com.au", "com.ro", "co.jp", "com.br", "co.nz"]);
+    if (multiPart.has(lastTwo) && parts.length >= 3) {
+      return parts.slice(-3).join(".");
+    }
+    return lastTwo;
+  }
+
+  function toMatchPattern(rawUrl, wildcardParent) {
+    // WebExtension match patterns MUST NOT include a port number.
+    // For domains, *.<parent> matches both apex (.wcostream.tv) and subdomains (www.wcostream.tv).
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return "";
     }
-    return parsed.protocol + "//" + parsed.hostname + "/*";
+    const host = parsed.hostname;
+    if (wildcardParent && !isIpOrLocal(host)) {
+      return parsed.protocol + "//*." + parentDomain(host) + "/*";
+    }
+    return parsed.protocol + "//" + host + "/*";
   }
 
   function requestHostPermissionsSync(origins) {
@@ -125,37 +155,48 @@
     return { endpoint: parsed.origin, token: tok };
   }
 
-  function parentDomain(hostname) {
-    const clean = (hostname || "").toLowerCase().replace(/^www\./, "");
-    const parts = clean.split(".");
-    if (parts.length <= 2) return clean;
-    return parts.slice(-2).join(".");
-  }
-
   async function collectTabCookies(tab) {
     const parsedTab = new URL(tab.url);
     const storeOpt = tab.cookieStoreId ? { storeId: tab.cookieStoreId } : {};
     const parent = parentDomain(parsedTab.hostname);
+    const isFirefox = typeof browser !== "undefined";
 
-    const [byUrl, byDomain] = await Promise.all([
-      getCookiesQuery(Object.assign({ url: tab.url }, storeOpt)),
-      parent ? getCookiesQuery(Object.assign({ domain: parent }, storeOpt)) : Promise.resolve([])
-    ]);
+    // Query standard, parent-domain, partitioned (dFPI/CHIPS), and firstPartyDomain stores
+    const queries = [
+      Object.assign({ url: tab.url }, storeOpt),
+      Object.assign({ url: tab.url, partitionKey: {} }, storeOpt),
+    ];
+    if (parent && !isIpOrLocal(parsedTab.hostname)) {
+      queries.push(Object.assign({ domain: parent }, storeOpt));
+      queries.push(Object.assign({ domain: parent, partitionKey: {} }, storeOpt));
+      queries.push(Object.assign({ domain: "." + parent, partitionKey: {} }, storeOpt));
+    }
+    if (isFirefox) {
+      queries.push(Object.assign({ url: tab.url, firstPartyDomain: null }, storeOpt));
+      queries.push(Object.assign({ url: tab.url, firstPartyDomain: null, partitionKey: {} }, storeOpt));
+      if (parent && !isIpOrLocal(parsedTab.hostname)) {
+        queries.push(Object.assign({ domain: parent, firstPartyDomain: null }, storeOpt));
+        queries.push(Object.assign({ domain: parent, firstPartyDomain: null, partitionKey: {} }, storeOpt));
+      }
+    }
 
+    const batches = await Promise.all(queries.map((q) => getCookiesQuery(q)));
     const seen = new Map();
-    for (const c of [].concat(byUrl || [], byDomain || [])) {
-      if (!c || !c.name) continue;
-      const key = c.name + "|" + (c.domain || "").toLowerCase() + "|" + (c.path || "/");
-      seen.set(key, {
-        name: c.name,
-        value: c.value,
-        domain: c.domain || parsedTab.hostname,
-        path: c.path || "/",
-        expires: c.expirationDate ? Math.floor(c.expirationDate) : 0,
-        httpOnly: Boolean(c.httpOnly),
-        secure: Boolean(c.secure),
-        sameSite: c.sameSite || ""
-      });
+    for (const batch of batches) {
+      for (const c of (batch || [])) {
+        if (!c || !c.name) continue;
+        const key = c.name + "|" + (c.domain || "").toLowerCase() + "|" + (c.path || "/");
+        seen.set(key, {
+          name: c.name,
+          value: c.value,
+          domain: c.domain || parsedTab.hostname,
+          path: c.path || "/",
+          expires: c.expirationDate ? Math.floor(c.expirationDate) : 0,
+          httpOnly: Boolean(c.httpOnly),
+          secure: Boolean(c.secure),
+          sameSite: c.sameSite || ""
+        });
+      }
     }
     return Array.from(seen.values());
   }
@@ -268,9 +309,10 @@
       }
 
       // Build port-free match patterns synchronously BEFORE any await (Firefox user-gesture rule)
-      const patterns = [toMatchPattern(cfg.endpoint)];
+      // Use wildcard parent (*.) for the site so apex cookies like .wcostream.tv cf_clearance are readable!
+      const patterns = [toMatchPattern(cfg.endpoint, false)];
       if (cachedTab && cachedTab.url && /^https?:\/\//i.test(cachedTab.url)) {
-        patterns.push(toMatchPattern(cachedTab.url));
+        patterns.push(toMatchPattern(cachedTab.url, true));
       }
       const permPromise = requestHostPermissionsSync(patterns);
 

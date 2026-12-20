@@ -1,10 +1,9 @@
 ================================
-[B]KANSO GATECRASHER v2.1.1[/B]
-Optional PIN & MV3 Extension Fix
+[B]KANSO GATECRASHER v2.1.2[/B]
+Extension Cookie & Web UI Polish
 ================================
 
-v2.1.1 Highlights:
-  * LAN PIN is now truly optional when left blank
-  * Fixed Firefox MV3 extension HTTP LAN sync & host permissions
-  * Clean RFC 9110 204 / Private Network Access CORS & /health CORS
-  * Firefox HTTP/2 SETTINGS & POST form replay headers
+v2.1.2 Highlights:
+  * Fixed MV3 extension apex/partitioned cf_clearance capture (.wcostream.tv)
+  * Web UI now shows cookie count, remaining TTL & auto-refreshes after Verify
+  * Inline flex layout for the Web UI Verify Connection toolbar

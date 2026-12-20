@@ -7,7 +7,7 @@ import re
 from typing import Any, Mapping
 from urllib.parse import quote, urlsplit
 
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 
 # C-37 32-bit Android ARM memory safety bounds
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # 4 MiB

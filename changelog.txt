@@ -1,3 +1,7 @@
+Changelog v2.1.2 (2026-12-20):
+- Fixed MV3 browser extension apex/partitioned cf_clearance cookie capture on sites like www.wcostream.tv (*.parent wildcard host permission, partitionKey: {}, and Firefox firstPartyDomain: null).
+- Polished Web UI dashboard: display cookie count and remaining session TTL in the Cached Domains table, align Verify input inline with action buttons, and auto-refresh the table after Verify Connection tests.
+
 Changelog v2.1.1 (2026-12-20):
 - Made LAN PIN truly optional (leaving lan_pin blank allows LAN Web UI & browser extension sync without requiring a PIN or pairing token while keeping Host/Origin CSRF checks active).
 - Fixed Firefox MV3 extension CSP (explicit script-src/object-src without implicit upgrade-insecure-requests), port-free host permission requests, parent-domain cookie capture (animepahe.pw, wcostream.tv), and Test Service /api/v1/status check.
