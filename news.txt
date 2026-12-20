@@ -1,9 +1,9 @@
 ================================
-[B]KANSO GATECRASHER v2.1.2[/B]
-Extension Cookie & Web UI Polish
+[B]KANSO GATECRASHER v2.1.3[/B]
+Keep-Alive & Pinned Domains UI
 ================================
 
-v2.1.2 Highlights:
-  * Fixed MV3 extension apex/partitioned cf_clearance capture (.wcostream.tv)
-  * Web UI now shows cookie count, remaining TTL & auto-refreshes after Verify
-  * Inline flex layout for the Web UI Verify Connection toolbar
+v2.1.3 Highlights:
+  * Always lists animepahe.pw & wcostream.tv in Web UI (Unconfigured + Open)
+  * Background Session Keep-Alive (60m default) slides TTL & refreshes cookies
+  * Raised max Session Vault TTL to 720 hours (30 days)

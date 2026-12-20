@@ -14,6 +14,7 @@ from .models import (
     DEFAULT_USER_AGENT,
     GatecrasherRequest,
     GatecrasherResponse,
+    KNOWN_PROTECTED_DOMAINS,
     SessionBundle,
     infer_browser_profile,
     normalize_domain,
@@ -37,6 +38,7 @@ class RouterConfig:
     upstream_url: str = ""
     upstream_timeout_s: float = 30.0
     default_ttl_hours: int = 24
+    keepalive_interval_minutes: int = 60
     interactive_qr_prompt: bool = False
     egress_ip_check: bool = False
     local_port: int = 8191
@@ -419,6 +421,36 @@ class RequestRouter:
             ticket_url=ticket_url,
             content_type=result.content_type,
         )
+
+    def keepalive_cached_sessions(self, timeout_s: float = 12.0) -> dict[str, str]:
+        """Send a lightweight Tier 0 GET to cached cf_clearance domains to slide TTL & refresh sibling cookies."""
+        verify_map = {item["domain"]: item["verify_url"] for item in KNOWN_PROTECTED_DOMAINS}
+        results: dict[str, str] = {}
+        for entry in self.vault.list_domain_sessions(redact=True):
+            if entry.get("expired") or not entry.get("has_cf_clearance"):
+                continue
+            domain = str(entry.get("domain") or "").strip()
+            if not domain:
+                continue
+            target_url = verify_map.get(domain, f"https://{domain}/")
+            req = GatecrasherRequest(
+                url=target_url,
+                method="GET",
+                timeout_s=float(timeout_s),
+                allow_tier2=False,
+                allow_tier3=False,
+                kanso_mode="direct_only",
+            )
+            try:
+                res = self.resolve(req)
+                if res.status < 400 and res.interstitial_state == STATE_OK:
+                    results[domain] = f"{res.status} ok"
+                else:
+                    results[domain] = f"{res.status} {res.interstitial_state}"
+            except TransportError as exc:
+                self._log(f"Keep-alive skipped for {domain} (network error): {exc}", "debug")
+                results[domain] = "network_error"
+        return results
 
     def test_domain_connection(self, url: str, timeout_s: float = 15.0) -> dict[str, Any]:
         """Run a live fetch using the exact transport Kodi uses and return actionable diagnostics."""

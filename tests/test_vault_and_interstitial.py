@@ -153,6 +153,66 @@ def test_vault_replay_sends_client_hints_evicts_on_interstitial_and_redacts_logs
         assert updated.cf_clearance == "fresh_token_1234567890"
 
 
+def test_keepalive_slides_ttl_refreshes_cookies_and_ignores_transient_network_errors(tmp_path):
+    from kanso_gatecrasher.transports.base import TransportConnectionError
+
+    called_urls: list[str] = []
+
+    class _KeepAliveTransport(BaseTransport):
+        name = "h2"
+
+        def is_available(self) -> bool:
+            return True
+
+        def fetch(self, url, **kwargs):
+            called_urls.append(url)
+            if "wcostream.tv" in url:
+                raise TransportConnectionError("temporary wifi sleep")
+            return TransportResult(
+                url=url,
+                status=200,
+                headers={"Content-Type": "text/html"},
+                body="<html>ok</html>",
+                cookies=[CookieItem(name="animepahe_session", value="refreshed_sid", domain="animepahe.pw")],
+            )
+
+    with SessionVault(data_dir=tmp_path) as vault:
+        vault.upsert_domain_session(
+            SessionBundle(
+                domain="animepahe.pw",
+                cf_clearance="ap_tok_1234567890",
+                cookies=[CookieItem(name="cf_clearance", value="ap_tok_1234567890", domain="animepahe.pw")],
+                expires_at=int(__import__("time").time()) + 300,
+            )
+        )
+        vault.upsert_domain_session(
+            SessionBundle(
+                domain="wcostream.tv",
+                cf_clearance="wco_tok_1234567890",
+                cookies=[CookieItem(name="cf_clearance", value="wco_tok_1234567890", domain="wcostream.tv")],
+            )
+        )
+        tr = _KeepAliveTransport()
+        router = RequestRouter(
+            vault=vault,
+            session_manager=SessionManager(vault),
+            config=RouterConfig(default_ttl_hours=24, keepalive_interval_minutes=60),
+            h2_transport=tr,
+            stdlib_transport=tr,
+        )
+        out = router.keepalive_cached_sessions()
+        assert out["animepahe.pw"] == "200 ok"
+        assert out["wcostream.tv"] == "network_error"
+        assert "https://www.wcostream.tv/" in called_urls
+        # animepahe.pw TTL slid forward (~24h) and refreshed sibling cookie merged
+        ap = vault.get_domain_session("animepahe.pw")
+        assert ap is not None
+        assert ap.expires_at > int(__import__("time").time()) + 80000
+        assert any(c.name == "animepahe_session" and c.value == "refreshed_sid" for c in ap.cookies)
+        # wcostream.tv was NOT evicted on transient network error
+        assert vault.get_domain_session("wcostream.tv") is not None
+
+
 def test_secret_redaction_helpers():
     assert "my_raw_secret" not in redact_secret("my_raw_secret_token_value")
     hdrs = redact_headers({"Cookie": "cf_clearance=topsecret", "User-Agent": "Chrome/131"})

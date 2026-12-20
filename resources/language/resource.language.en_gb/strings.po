@@ -127,9 +127,13 @@ msgctxt "#30053"
 msgid "Enable Network Egress IP Diagnostics"
 msgstr "Enable Network Egress IP Diagnostics"
 
+msgctxt "#30054"
+msgid "Session Keep-Alive Interval (minutes, 0 = Off)"
+msgstr "Session Keep-Alive Interval (minutes, 0 = Off)"
+
 msgctxt "#30061"
-msgid "Hours before cached domain sessions expire unless invalidated earlier."
-msgstr "Hours before cached domain sessions expire unless invalidated earlier."
+msgid "Sliding hours before cached domain sessions expire locally (refreshes automatically on every 200 OK)."
+msgstr "Sliding hours before cached domain sessions expire locally (refreshes automatically on every 200 OK)."
 
 msgctxt "#30062"
 msgid "Display a local QR code dialog in Kodi when human verification is required."
@@ -138,6 +142,10 @@ msgstr "Display a local QR code dialog in Kodi when human verification is requir
 msgctxt "#30063"
 msgid "Compare cached vs current egress network during connection diagnostics (never logged raw)."
 msgstr "Compare cached vs current egress network during connection diagnostics (never logged raw)."
+
+msgctxt "#30064"
+msgid "Periodically ping cached cf_clearance domains to slide local TTL and refresh sibling session cookies (0 disables)."
+msgstr "Periodically ping cached cf_clearance domains to slide local TTL and refresh sibling session cookies (0 disables)."
 
 msgctxt "#30070"
 msgid "Service Status & Capabilities"

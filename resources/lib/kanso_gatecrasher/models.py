@@ -7,7 +7,7 @@ import re
 from typing import Any, Mapping
 from urllib.parse import quote, urlsplit
 
-VERSION = "2.1.2"
+VERSION = "2.1.3"
 
 # C-37 32-bit Android ARM memory safety bounds
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # 4 MiB
@@ -17,6 +17,12 @@ DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/131.0.0.0 Safari/537.36"
+)
+
+# Known Cloudflare-protected Kanso scraper domains always surfaced in Web UI diagnostics
+KNOWN_PROTECTED_DOMAINS: tuple[dict[str, str], ...] = (
+    {"domain": "animepahe.pw", "verify_url": "https://animepahe.pw/"},
+    {"domain": "wcostream.tv", "verify_url": "https://www.wcostream.tv/"},
 )
 
 # Common multi-part public suffixes to prevent naive parts[-2:] domain collisions

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 
 import xbmc
 import xbmcaddon
@@ -96,7 +97,8 @@ def get_settings() -> dict:
     upstream_url = _get_str(addon, "upstream_url", "")
     upstream_timeout = _get_int(addon, "upstream_timeout", 30, minimum=5, maximum=120)
 
-    default_ttl_hours = _get_int(addon, "default_ttl_hours", 24, minimum=1, maximum=168)
+    default_ttl_hours = _get_int(addon, "default_ttl_hours", 24, minimum=1, maximum=720)
+    keepalive_interval_minutes = _get_int(addon, "keepalive_interval_minutes", 60, minimum=0, maximum=360)
     interactive_qr_prompt = _get_bool(addon, "interactive_qr_prompt", False)
     egress_ip_check = _get_bool(addon, "egress_ip_check", False)
 
@@ -122,6 +124,7 @@ def get_settings() -> dict:
         "upstream_url": upstream_url,
         "upstream_timeout_s": float(upstream_timeout),
         "default_ttl_hours": default_ttl_hours,
+        "keepalive_interval_minutes": keepalive_interval_minutes,
         "interactive_qr_prompt": interactive_qr_prompt,
         "egress_ip_check": egress_ip_check,
         "data_dir": data_dir,
@@ -173,6 +176,8 @@ class GatecrasherServiceController:
         self._thread: threading.Thread | None = None
         self._active_socket_cfg: tuple | None = None
         self._active_data_dir: str = ""
+        self._last_keepalive: float = time.monotonic()
+        self._keepalive_running: bool = False
 
     def _build_router_config(self, cfg: dict) -> RouterConfig:
         return RouterConfig(
@@ -182,6 +187,7 @@ class GatecrasherServiceController:
             upstream_url=cfg["upstream_url"],
             upstream_timeout_s=cfg["upstream_timeout_s"],
             default_ttl_hours=cfg["default_ttl_hours"],
+            keepalive_interval_minutes=cfg.get("keepalive_interval_minutes", 60),
             interactive_qr_prompt=cfg["interactive_qr_prompt"],
             egress_ip_check=cfg["egress_ip_check"],
             local_port=cfg["port"],
@@ -211,6 +217,7 @@ class GatecrasherServiceController:
                     upstream_url=cfg["upstream_url"],
                     upstream_timeout_s=cfg["upstream_timeout_s"],
                     default_ttl_hours=cfg["default_ttl_hours"],
+                    keepalive_interval_minutes=cfg.get("keepalive_interval_minutes", 60),
                     interactive_qr_prompt=cfg["interactive_qr_prompt"],
                     egress_ip_check=cfg["egress_ip_check"],
                 )
@@ -274,6 +281,32 @@ class GatecrasherServiceController:
                 "info",
             )
 
+    def maybe_run_keepalive(self) -> None:
+        """Periodically ping cached cf_clearance sessions in a non-blocking daemon thread."""
+        with self._lock:
+            srv = self._server
+            if srv is None or self._keepalive_running:
+                return
+            interval_min = int(getattr(srv.router.config, "keepalive_interval_minutes", 0) or 0)
+            if interval_min <= 0:
+                return
+            now = time.monotonic()
+            if (now - self._last_keepalive) < (interval_min * 60.0):
+                return
+            self._last_keepalive = now
+            self._keepalive_running = True
+
+        def _worker() -> None:
+            try:
+                srv.router.keepalive_cached_sessions(timeout_s=12.0)
+            except Exception:
+                pass
+            finally:
+                with self._lock:
+                    self._keepalive_running = False
+
+        threading.Thread(target=_worker, name="kanso-gatecrasher-keepalive", daemon=True).start()
+
     def stop(self) -> None:
         with self._lock:
             srv = self._server
@@ -318,6 +351,7 @@ def run_service() -> None:
 
     try:
         while not monitor.abortRequested():
+            controller.maybe_run_keepalive()
             if monitor.waitForAbort(1.0):
                 break
     finally:

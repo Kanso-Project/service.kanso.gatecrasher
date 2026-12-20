@@ -196,6 +196,15 @@ def test_lan_without_pin_allows_unauthenticated_extension_sync(tmp_path):
         assert json.loads(raw_pair)["auth_required"] is False
 
         # No PIN / no token header needed when lan_pin is blank
+        # Always surfaces animepahe.pw and wcostream.tv as Unconfigured before sync
+        st_dom0, _, raw_dom0 = _req(port, "GET", "/api/v1/domains")
+        assert st_dom0 == 200
+        doms0 = {d["domain"]: d for d in json.loads(raw_dom0)["domains"]}
+        assert doms0["animepahe.pw"]["configured"] is False
+        assert doms0["animepahe.pw"]["verify_url"] == "https://animepahe.pw/"
+        assert doms0["wcostream.tv"]["configured"] is False
+        assert doms0["wcostream.tv"]["verify_url"] == "https://www.wcostream.tv/"
+
         st_imp, _, raw_imp = _req(
             port,
             "POST",
@@ -205,6 +214,12 @@ def test_lan_without_pin_allows_unauthenticated_extension_sync(tmp_path):
         )
         assert st_imp == 200
         assert json.loads(raw_imp)["domain"] == "animepahe.pw"
+
+        st_dom1, _, raw_dom1 = _req(port, "GET", "/api/v1/domains")
+        doms1 = {d["domain"]: d for d in json.loads(raw_dom1)["domains"]}
+        assert doms1["animepahe.pw"]["configured"] is True
+        assert doms1["animepahe.pw"]["has_cf_clearance"] is True
+        assert doms1["wcostream.tv"]["configured"] is False
     finally:
         srv.shutdown()
         t.join(timeout=3.0)

@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 from .curl_parser import parse_curl_command, parse_netscape_cookies
 from .models import (
     CookieItem,
+    KNOWN_PROTECTED_DOMAINS,
     SessionBundle,
     infer_browser_profile,
     normalize_domain,
@@ -270,38 +271,61 @@ _UI_JS = """(function () {
         const tdDom = document.createElement("td");
         tdDom.textContent = item.domain;
         const tdProf = document.createElement("td");
-        tdProf.textContent = (item.browser_profile || "chrome") + " / " + (item.source || "");
+        const isConfigured = item.configured !== false;
+        const targetUrl = item.verify_url || ("https://" + item.domain + "/");
+        tdProf.textContent = isConfigured
+          ? ((item.browser_profile || "chrome") + " / " + (item.source || ""))
+          : "\u2014";
         const tdStat = document.createElement("td");
-        const baseStat = item.expired ? "Expired" : (item.has_cf_clearance ? "Session Cached" : "Cookies Cached");
-        const cnt = Number(item.cookie_count || 0);
-        const ttlTxt = item.expired ? "" : formatRemainingTtl(item.expires_at);
-        tdStat.textContent = baseStat + " (" + cnt + " cookie" + (cnt === 1 ? "" : "s") + (ttlTxt ? ", " + ttlTxt : "") + ")";
+        if (!isConfigured) {
+          tdStat.textContent = "Unconfigured";
+        } else {
+          const baseStat = item.expired ? "Expired" : (item.has_cf_clearance ? "Session Cached" : "Cookies Cached");
+          const cnt = Number(item.cookie_count || 0);
+          const ttlTxt = item.expired ? "" : formatRemainingTtl(item.expires_at);
+          tdStat.textContent = baseStat + " (" + cnt + " cookie" + (cnt === 1 ? "" : "s") + (ttlTxt ? ", " + ttlTxt : "") + ")";
+        }
         const tdAct = document.createElement("td");
+
+        if (!isConfigured) {
+          const linkOpen = document.createElement("a");
+          linkOpen.href = targetUrl;
+          linkOpen.target = "_blank";
+          linkOpen.rel = "noopener noreferrer";
+          const btnOpen = document.createElement("button");
+          btnOpen.type = "button";
+          btnOpen.textContent = "Open";
+          linkOpen.appendChild(btnOpen);
+          tdAct.appendChild(linkOpen);
+          tdAct.appendChild(document.createTextNode(" "));
+        }
 
         const btnTest = document.createElement("button");
         btnTest.type = "button";
         btnTest.className = "secondary";
         btnTest.textContent = "Verify";
-        btnTest.addEventListener("click", () => runTest("https://" + item.domain + "/"));
-
-        const btnDel = document.createElement("button");
-        btnDel.type = "button";
-        btnDel.className = "danger";
-        btnDel.textContent = "Delete";
-        btnDel.addEventListener("click", async () => {
-          try {
-            await apiFetch("/api/v1/domains/" + encodeURIComponent(item.domain), {
-              method: "DELETE",
-              headers: authHeaders()
-            });
-            refreshAll();
-          } catch (e) {
-            setMsg("test-result", e.message, true);
-          }
-        });
+        btnTest.addEventListener("click", () => runTest(targetUrl));
         tdAct.appendChild(btnTest);
-        tdAct.appendChild(document.createTextNode(" "));
-        tdAct.appendChild(btnDel);
+
+        if (isConfigured) {
+          const btnDel = document.createElement("button");
+          btnDel.type = "button";
+          btnDel.className = "danger";
+          btnDel.textContent = "Delete";
+          btnDel.addEventListener("click", async () => {
+            try {
+              await apiFetch("/api/v1/domains/" + encodeURIComponent(item.domain), {
+                method: "DELETE",
+                headers: authHeaders()
+              });
+              refreshAll();
+            } catch (e) {
+              setMsg("test-result", e.message, true);
+            }
+          });
+          tdAct.appendChild(document.createTextNode(" "));
+          tdAct.appendChild(btnDel);
+        }
 
         tr.appendChild(tdDom);
         tr.appendChild(tdProf);
@@ -633,9 +657,54 @@ class WebUIHandler:
         }
 
     def handle_get_domains(self) -> tuple[int, dict[str, Any]]:
+        cached = self.vault.list_domain_sessions(redact=True)
+        by_domain: dict[str, dict[str, Any]] = {}
+        for item in cached:
+            entry = dict(item)
+            entry["configured"] = True
+            entry.setdefault("verify_url", f"https://{entry['domain']}/")
+            by_domain[entry["domain"]] = entry
+
+        ordered: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for known in KNOWN_PROTECTED_DOMAINS:
+            dom = known["domain"]
+            seen.add(dom)
+            if dom in by_domain:
+                row = by_domain[dom]
+                row["verify_url"] = known["verify_url"]
+                row["known_protected"] = True
+                ordered.append(row)
+            else:
+                ordered.append({
+                    "domain": dom,
+                    "verify_url": known["verify_url"],
+                    "known_protected": True,
+                    "configured": False,
+                    "has_cf_clearance": False,
+                    "cf_clearance_redacted": "",
+                    "cookie_count": 0,
+                    "cookie_names": [],
+                    "user_agent": "",
+                    "sec_ch_ua_platform": "",
+                    "sec_ch_ua_mobile": "",
+                    "browser_profile": "",
+                    "source": "",
+                    "created_at": 0,
+                    "last_verified_at": 0,
+                    "expires_at": 0,
+                    "last_status": 0,
+                    "expired": False,
+                })
+
+        for dom, row in by_domain.items():
+            if dom not in seen:
+                row["known_protected"] = False
+                ordered.append(row)
+
         return 200, {
             "status": "ok",
-            "domains": self.vault.list_domain_sessions(redact=True),
+            "domains": ordered,
             "pending_tickets": self.vault.list_pending_tickets(),
         }
 

@@ -136,7 +136,19 @@
                     <constraints>
                         <minimum>1</minimum>
                         <step>1</step>
-                        <maximum>168</maximum>
+                        <maximum>720</maximum>
+                    </constraints>
+                    <control type="slider" format="integer">
+                        <popup>false</popup>
+                    </control>
+                </setting>
+                <setting id="keepalive_interval_minutes" type="integer" label="30054" help="30064">
+                    <level>1</level>
+                    <default>60</default>
+                    <constraints>
+                        <minimum>0</minimum>
+                        <step>15</step>
+                        <maximum>360</maximum>
                     </constraints>
                     <control type="slider" format="integer">
                         <popup>false</popup>

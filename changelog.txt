@@ -1,3 +1,8 @@
+Changelog v2.1.3 (2026-12-20):
+- Always surface known Cloudflare-protected scraper domains (animepahe.pw and wcostream.tv) in Web UI Domains & Live Connection Diagnostics with Unconfigured status and one-click Open/Verify actions.
+- Added configurable background Session Keep-Alive heartbeat (keepalive_interval_minutes, default 60 min, 0 = off) to slide local TTL and merge refreshed sibling session cookies without evicting on transient network errors.
+- Increased default_ttl_hours maximum from 168h (7 days) to 720h (30 days).
+
 Changelog v2.1.2 (2026-12-20):
 - Fixed MV3 browser extension apex/partitioned cf_clearance cookie capture on sites like www.wcostream.tv (*.parent wildcard host permission, partitionKey: {}, and Firefox firstPartyDomain: null).
 - Polished Web UI dashboard: display cookie count and remaining session TTL in the Cached Domains table, align Verify input inline with action buttons, and auto-refresh the table after Verify Connection tests.
