@@ -1,2 +1,2 @@
 Changelog v1.0.0 (2026-12-05):
-- Initial Kanso-Project release (service.kanso.flaresolverr).
+- Initial Kanso-Project release (service.kanso.gatecrasher).

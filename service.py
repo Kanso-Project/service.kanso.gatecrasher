@@ -33,14 +33,14 @@ def ensure_chrome():
             return path
             
     # Auto-download for Linux x64 Flatpak/Native environments missing Chrome
-    xbmc.log("[FlareSolverr] Chrome not found natively. Downloading Chrome for Testing...", xbmc.LOGINFO)
+    xbmc.log("[Gatecrasher] Chrome not found natively. Downloading Chrome for Testing...", xbmc.LOGINFO)
     os.makedirs(PROFILE_PATH, exist_ok=True)
     zip_path = os.path.join(PROFILE_PATH, 'chrome.zip')
     
     url = "https://storage.googleapis.com/chrome-for-testing-public/124.0.6367.91/linux64/chrome-linux64.zip"
     urllib.request.urlretrieve(url, zip_path)
     
-    xbmc.log("[FlareSolverr] Extracting Chrome...", xbmc.LOGINFO)
+    xbmc.log("[Gatecrasher] Extracting Chrome...", xbmc.LOGINFO)
     with zipfile.ZipFile(zip_path, 'r') as zip_ref:
         zip_ref.extractall(PROFILE_PATH)
         
@@ -50,7 +50,7 @@ def ensure_chrome():
         os.chmod(crashpad, 0o755)
         
     os.remove(zip_path)
-    xbmc.log(f"[FlareSolverr] Chrome installed to {chrome_bin}", xbmc.LOGINFO)
+    xbmc.log(f"[Gatecrasher] Chrome installed to {chrome_bin}", xbmc.LOGINFO)
     return chrome_bin
 
 def setup_flaresolverr_env():
@@ -107,20 +107,20 @@ def run_flaresolverr_server():
         server_host = os.environ["HOST"]
         server_port = int(os.environ["PORT"])
         
-        xbmc.log(f"Starting FlareSolverr server on {server_host}:{server_port}", xbmc.LOGINFO)
+        xbmc.log(f"Starting Gatecrasher server on {server_host}:{server_port}", xbmc.LOGINFO)
         run(app, host=server_host, port=server_port, quiet=True, server=WaitressServerPoll)
     except Exception as e:
-        xbmc.log(f"FlareSolverr Server Error: {str(e)}", xbmc.LOGFATAL)
+        xbmc.log(f"Gatecrasher Server Error: {str(e)}", xbmc.LOGFATAL)
 
 def cleanup_sessions():
     try:
         import flaresolverr_service
         session_ids = list(flaresolverr_service.SESSIONS_STORAGE.session_ids())
-        xbmc.log(f"Cleaning up {len(session_ids)} FlareSolverr sessions...", xbmc.LOGINFO)
+        xbmc.log(f"Cleaning up {len(session_ids)} Gatecrasher sessions...", xbmc.LOGINFO)
         for sid in session_ids:
             flaresolverr_service.SESSIONS_STORAGE.destroy(sid)
     except Exception as e:
-        xbmc.log(f"Error cleaning up FlareSolverr sessions: {str(e)}", xbmc.LOGERROR)
+        xbmc.log(f"Error cleaning up Gatecrasher sessions: {str(e)}", xbmc.LOGERROR)
 
 if __name__ == '__main__':
     monitor = xbmc.Monitor()
@@ -135,5 +135,5 @@ if __name__ == '__main__':
         if monitor.waitForAbort(1):
             break
             
-    xbmc.log("FlareSolverr Service stopping...", xbmc.LOGINFO)
+    xbmc.log("Gatecrasher Service stopping...", xbmc.LOGINFO)
     cleanup_sessions()

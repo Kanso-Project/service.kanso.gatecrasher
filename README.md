@@ -1,9 +1,9 @@
-# FlareSolverr Service for Kodi (`service.kanso.flaresolverr`)
+# Gatecrasher Service for Kodi (`service.kanso.gatecrasher`)
 
 > **Status: Experimental / Linux-Only Proof of Concept — NOT RECOMMENDED FOR PRODUCTION USE (especially Android TV).**
 > This is a Proof of Concept that works on desktop Linux (`omega/` channel only) and is available for reference only. On Android TV or low-RAM devices, run FlareSolverr on a separate Linux/Docker host on your LAN (e.g., `http://<lan-host>:8191/v1` or `http://192.0.2.10:8191/v1`) instead.
 
-`service.kanso.flaresolverr` is a self-contained Kodi add-on that hosts a local instance of the [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) proxy server to bypass Cloudflare and other advanced anti-bot protections.
+`service.kanso.gatecrasher` is a self-contained Kodi add-on that hosts a local instance of the [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) proxy server to bypass Cloudflare and other advanced anti-bot protections.
 
 By running FlareSolverr directly on your device, Kodi add-ons (such as Megacloud Decryptor or Kanso) can seamlessly resolve Cloudflare challenges without relying on external, third-party server infrastructure.
 
@@ -15,12 +15,12 @@ By running FlareSolverr directly on your device, Kodi add-ons (such as Megacloud
 
 ## Installation
 1. Navigate to the **Releases** page of this repository.
-2. Download the latest `service.kanso.flaresolverr-vX.X.X.zip` file.
+2. Download the latest `service.kanso.gatecrasher-vX.X.X.zip` file.
 3. Open Kodi and go to **Add-ons** > **Install from zip file**.
 4. Select the downloaded `.zip` file.
 
 ## Configuration
-You can access the add-on settings via **Add-ons** > **My add-ons** > **Services** > **FlareSolverr Service** > **Configure**.
+You can access the add-on settings via **Add-ons** > **My add-ons** > **Services** > **Kanso Gatecrasher Service** > **Configure**.
 - **Host:** Default is `0.0.0.0` (accessible to your local network). You can restrict it to `127.0.0.1`.
 - **Port:** Default is `8191`.
 - **Headless Mode:** Enabled by default. Keeps the Chrome browser invisible.

@@ -8,4 +8,4 @@ jobs:
   ci:
     uses: Kanso-Project/.github/.github/workflows/reusable-kodi-test.yml@main
     with:
-      addon_id: service.kanso.flaresolverr
+      addon_id: service.kanso.gatecrasher

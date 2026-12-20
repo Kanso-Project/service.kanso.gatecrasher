@@ -9,8 +9,8 @@ jobs:
   release:
     uses: Kanso-Project/.github/.github/workflows/reusable-kodi-release.yml@main
     with:
-      addon_id: service.kanso.flaresolverr
-      display_name: Kanso FlareSolverr Service
+      addon_id: service.kanso.gatecrasher
+      display_name: Kanso Gatecrasher Service
       channel: omega
     secrets:
       KANSO_REPO_TOKEN: ${{ secrets.KANSO_REPO_TOKEN }}

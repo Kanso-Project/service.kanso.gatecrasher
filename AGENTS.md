@@ -1,8 +1,8 @@
-# `service.kanso.flaresolverr` Agent Rules (`AGENTS.md`)
+# `service.kanso.gatecrasher` Agent Rules (`AGENTS.md`)
 
 > [!WARNING]
 > **Experimental / Linux-Only PoC — Not Recommended for Android TV Production.**
-> `service.kanso.flaresolverr` spawns headless Chromium + Selenium WebDriver and is published on the `omega/` channel only. For Android TV / low-RAM Kodi hardware, run FlareSolverr externally on a Linux/Docker LAN host (`http://<lan-host>:8191/v1`, e.g., `http://192.0.2.10:8191/v1`) instead.
+> `service.kanso.gatecrasher` spawns headless Chromium + Selenium WebDriver and is published on the `omega/` channel only. For Android TV / low-RAM Kodi hardware, run FlareSolverr externally on a Linux/Docker LAN host (`http://<lan-host>:8191/v1`, e.g., `http://192.0.2.10:8191/v1`) instead.
 
 > **Master Rules:** Follow [`../development.kanso/AGENTS.md`](../development.kanso/AGENTS.md) ([GitHub](https://github.com/Kanso-Project/development.kanso/blob/main/AGENTS.md)). Place optional machine-local notes in gitignored `AGENTS.local.md`.
 
@@ -15,7 +15,7 @@ python3 -m compileall -q -x 'py2_raise\.py' .
 
 ## 2. Purpose & Extension Points (`addon.xml`)
 
-- **Add-on ID:** `service.kanso.flaresolverr` (*Kanso FlareSolverr Service*, `v1.0.0`, `omega/` channel only, **MIT** license).
+- **Add-on ID:** `service.kanso.gatecrasher` (*Kanso Gatecrasher Service*, `v1.0.0`, `omega/` channel only, **MIT** license).
 - **Extension:** `xbmc.service` (`service.py`) launching a local Waitress/FlareSolverr HTTP proxy (`:8191`) on desktop Linux / Flatpak Kodi.
 
 ## 3. Dependency (`C-27`) & IPC Contracts
