@@ -1,36 +1,40 @@
-# Gatecrasher Service for Kodi (`service.kanso.gatecrasher`)
+# Kanso Gatecrasher Service (`service.kanso.gatecrasher`)
 
-> **Status: Experimental / Linux-Only Proof of Concept — NOT RECOMMENDED FOR PRODUCTION USE (especially Android TV).**
-> This is a Proof of Concept that works on desktop Linux (`omega/` channel only) and is available for reference only. On Android TV or low-RAM devices, run FlareSolverr on a separate Linux/Docker host on your LAN (e.g., `http://<lan-host>:8191/v1` or `http://192.0.2.10:8191/v1`) instead.
+**Cross-OS 100% pure-Python HTTP proxy, guarded `curl_cffi` transport, WAL SQLite Session Vault, pure-Python desktop CDP browser helper, and guided Web UI with local QR code import for Kodi 21 (Omega) & Kodi 22 (Piers) and standalone Python.**
 
-`service.kanso.gatecrasher` is a self-contained Kodi add-on that hosts a local instance of the [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) proxy server to bypass Cloudflare and other advanced anti-bot protections.
+`service.kanso.gatecrasher` runs across **Android ARM (`armeabi-v7a`, `arm64-v8a`), Windows, Linux, and macOS** without bundling native binaries or Selenium/WebDriver.
 
-By running Gatecrasher directly on your device, Kodi add-ons (such as Megacloud Decryptor or Kanso) can seamlessly resolve Cloudflare challenges without relying on external, third-party server infrastructure.
+## Three-Mode Architecture
 
-## Features
-- **Local Proxy:** Runs entirely on-device, listening locally on port `8191` (configurable in settings).
-- **Auto-Browser Provisioning:** Includes a smart downloader that automatically fetches and extracts a headless version of Chromium/Chrome if one isn't natively available on your system or within your Flatpak sandbox.
-- **Zombie Process Management:** Safely destroys all active Selenium WebDriver instances when the Kodi add-on stops, preventing memory leaks and background hangs.
-- **Upstream Auto-Sync:** Fully automated CI/CD pipeline synchronizes the core application source with the official upstream repository on GitHub every 24 hours.
+1. **In-Process Python Library (`xbmc.python.module` — `kanso_gatecrasher`):**
+   Import directly from `plugin.video.kanso`, `service.scraper.kanso`, or `service.kanso.megacloud` with zero HTTP overhead (`from kanso_gatecrasher import fetch_request, Client, SessionVault`).
+2. **Kodi Local HTTP Webservice (`xbmc.service`):**
+   Defaults to `autostart = true` on `127.0.0.1:8191` for out-of-the-box compatibility with existing `/v1` callers (`0.0.0.0` LAN binding is strictly opt-in). Supports live start/stop and in-place router hot-reload on settings change without restarting Kodi.
+3. **Standalone Bare-Python CLI (Linux / Windows / macOS / Pi / NAS / Docker / Termux):**
+   ```bash
+   PYTHONPATH=resources/lib python3 -m kanso_gatecrasher --host 0.0.0.0 --port 8191 --data-dir ./data
+   ```
+   Android TV Kodi boxes can delegate native TLS impersonation or desktop browser sessions to any LAN host running the exact same codebase (`http://<lan-host>:8191/v1` or `http://192.0.2.10:8191/v1`).
 
-## Installation
-1. Navigate to the **Releases** page of this repository.
-2. Download the latest `service.kanso.gatecrasher-vX.X.X.zip` file.
-3. Open Kodi and go to **Add-ons** > **Install from zip file**.
-4. Select the downloaded `.zip` file.
+## Tiered Transport & Session Pipeline
 
-## Configuration
-You can access the add-on settings via **Add-ons** > **My add-ons** > **Services** > **Kanso Gatecrasher Service** > **Configure**.
-- **Host:** Default is `0.0.0.0` (accessible to your local network). You can restrict it to `127.0.0.1`.
-- **Port:** Default is `8191`.
-- **Headless Mode:** Enabled by default. Keeps the Chrome browser invisible.
+- **Transport Priority:**
+  1. `curl_cffi` (loaded dynamically inside a guarded `try ... except (ImportError, OSError, RuntimeError)` block — safe under Android ARM `noexec`/`dlopen` restrictions, with dynamic `BrowserType` inspection and `ImpersonateError` family-alias fallback).
+  2. `httpx` + `h2` (pure-Python HTTP/2 fallback when present).
+  3. Python stdlib `urllib.request` / `http.client` (`ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)`, guaranteed everywhere).
+- **4-Tier Request Resolution:**
+  - **Tier 0 — Session Vault Replay:** Replays cached `cf_clearance`, sibling cookies, `User-Agent`, and `Sec-CH-UA` from `session_vault.db` (WAL SQLite, `0600` on POSIX), immediately evicting expired entries on interstitial detection.
+  - **Tier 1 — Direct HTTP Fetch:** Direct fetch via the best available transport.
+  - **Tier 2 — Desktop CDP Helper or Upstream `/v1` Relay:** Pure-Python RFC 6455 WebSocket CDP helper (Windows/Linux/macOS, zero WebDriver) or external upstream `/v1` relay with loop protection (`X-Gatecrasher-Hop: 1`).
+  - **Tier 3 — Guided Web UI & Local QR Sync:** Generates a local pure-Python PNG QR code (`special://temp/`) pointing to `GET /ui` so Android TV users can paste **Copy as cURL** (Bash or Windows CMD), fill the manual form, or push cookies in one click via the companion Manifest V3 extension in `extras/browser-extension/`.
 
-## How it Works
-When enabled, the add-on starts the standard Gatecrasher Waitress HTTP server as a background `xbmc.service`.
+## Wire-Compatible `/v1` & Management APIs
 
-Because Kodi addon environments are often read-only (especially Flatpak installations on Linux), we dynamically monkey-patch the original `gatecrasher_service.py` to prevent hard crashes and enforce write-safe operations inside the Kodi `userdata/addon_data` directory.
-
-If Chrome is not found on your system, the add-on downloads Google's official "Chrome for Testing" Linux binaries and unpacks them locally into your Kodi profile, ensuring total portability.
+- `POST /v1`: `request.get`, `request.post`, `sessions.create`, `sessions.list`, `sessions.destroy`
+- `GET /health`: Active runtime capabilities (`curl_cffi_available`, `http2_available`, `local_browser_detected`, `upstream_configured`, `cached_domains_count`, `active_transport`, `version`)
+- `GET /ui`, `GET /ui/app.js`, `GET /ui/style.css`: Strict `Content-Security-Policy: default-src 'self'` Web UI
+- `GET /api/v1/status`, `GET /api/v1/pair`, `GET /api/v1/domains`
+- `POST /api/v1/tokens/import-curl`, `POST /api/v1/tokens/import`, `POST /api/v1/domains/test`, `DELETE /api/v1/domains/<domain>`
 
 ## Documentation & License
 

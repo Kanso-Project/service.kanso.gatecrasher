@@ -1,0 +1,657 @@
+# -*- coding: utf-8 -*-
+"""Hardened Web UI (/ui, /ui/app.js, /ui/style.css) and /api/v1/* management handlers."""
+from __future__ import annotations
+
+from collections import deque
+import hmac
+import secrets
+import threading
+import time
+from typing import Any, Mapping
+from urllib.parse import unquote, urlsplit
+
+from .curl_parser import parse_curl_command
+from .models import (
+    CookieItem,
+    SessionBundle,
+    infer_browser_profile,
+    normalize_domain,
+    validate_http_url,
+)
+from .router import RequestRouter
+from .vault import SessionVault
+
+SECURITY_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'self'",
+}
+
+_UI_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kanso Gatecrasher Service</title>
+<link rel="stylesheet" href="/ui/style.css">
+<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<main class="wrap">
+  <header class="hdr">
+    <h1>Kanso Gatecrasher Service</h1>
+    <div id="status-badges" class="badges"></div>
+  </header>
+
+  <section id="auth-card" class="card hidden">
+    <h2>LAN Authentication</h2>
+    <p class="hint">Enter your configured LAN PIN or pairing token to import or manage sessions.</p>
+    <div class="row">
+      <input id="pin-input" type="password" placeholder="LAN PIN or pairing token" autocomplete="off">
+      <button id="save-pin-btn" type="button">Unlock</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>1. One-Paste &ldquo;Copy as cURL&rdquo; Importer (Recommended)</h2>
+    <ol class="steps">
+      <li>Open the target site in your phone or desktop browser on the same Wi-Fi and complete verification.</li>
+      <li>Open DevTools &rarr; Network &rarr; right-click the page request &rarr; <strong>Copy as cURL</strong> (Bash or Windows CMD).</li>
+      <li>Paste below and click <strong>Import cURL Session</strong>.</li>
+    </ol>
+    <textarea id="curl-input" rows="5" placeholder="curl 'https://example.com/' -H 'User-Agent: ...' -H 'Cookie: cf_clearance=...'"></textarea>
+    <div class="row">
+      <button id="import-curl-btn" type="button">Import cURL Session</button>
+      <span id="curl-msg" class="msg"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Guided Manual Cookie &amp; Header Import</h2>
+    <div class="grid">
+      <label>Target URL or Domain
+        <input id="manual-url" type="text" placeholder="https://example.com/">
+      </label>
+      <label>cf_clearance Value
+        <input id="manual-cf" type="password" placeholder="Paste cf_clearance cookie value" autocomplete="off">
+      </label>
+      <label>Extra Cookies (optional, name=value; ...)
+        <input id="manual-extra" type="text" placeholder="session_id=abc; theme=dark">
+      </label>
+      <label>User-Agent (auto-filled from this browser)
+        <input id="manual-ua" type="text">
+      </label>
+    </div>
+    <div class="row">
+      <button id="import-manual-btn" type="button">Save Manual Session</button>
+      <span id="manual-msg" class="msg"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Cached Domains &amp; Live Connection Diagnostics</h2>
+    <div class="row">
+      <input id="test-url-input" type="text" placeholder="https://example.com/ to verify live connection">
+      <button id="test-url-btn" type="button">Verify Connection</button>
+      <button id="refresh-btn" type="button" class="secondary">Refresh</button>
+    </div>
+    <div id="test-result" class="msg"></div>
+    <div id="tickets-box" class="tickets"></div>
+    <table class="tbl">
+      <thead>
+        <tr>
+          <th>Domain</th>
+          <th>Profile / Source</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="domains-tbody"></tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>
+"""
+
+_UI_CSS = """* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0f131a; color: #e6edf3; }
+.wrap { max-width: 880px; margin: 0 auto; padding: 20px; }
+.hdr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.hdr h1 { margin: 0; font-size: 1.45rem; }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.badge { padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; background: #1f2937; border: 1px solid #30363d; }
+.badge.ok { background: #122d1f; border-color: #238636; color: #7ee787; }
+.badge.warn { background: #33240d; border-color: #9e6a03; color: #f2cc60; }
+.card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.card h2 { margin: 0 0 10px; font-size: 1.05rem; }
+.hint, .steps { color: #9ca3af; font-size: 0.9rem; margin: 0 0 10px; }
+.steps { padding-left: 20px; }
+textarea, input[type=text], input[type=password] {
+  width: 100%; background: #0d1117; color: #e6edf3; border: 1px solid #30363d;
+  border-radius: 6px; padding: 8px 10px; font-size: 0.9rem;
+}
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-bottom: 10px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: #c9d1d9; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: 600; }
+button.secondary { background: #30363d; }
+button.danger { background: #da3633; padding: 5px 10px; font-size: 0.8rem; }
+.msg { font-size: 0.88rem; color: #79c0ff; margin-top: 6px; }
+.msg.err { color: #ff7b72; }
+.tbl { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.88rem; }
+.tbl th, .tbl td { text-align: left; padding: 8px; border-bottom: 1px solid #21262d; }
+.hidden { display: none; }
+.tickets { margin-top: 8px; font-size: 0.85rem; color: #f2cc60; }
+"""
+
+_UI_JS = """(function () {
+  "use strict";
+  const TOKEN_KEY = "gatecrasher_token";
+  const PIN_KEY = "gatecrasher_pin";
+
+  function bootstrapTokenFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get("token");
+    if (token) {
+      sessionStorage.setItem(TOKEN_KEY, token);
+      params.delete("token");
+      const qs = params.toString();
+      const cleanUrl = window.location.pathname + (qs ? "?" + qs : "");
+      window.history.replaceState({}, document.title, cleanUrl);
+    }
+    const ticket = params.get("ticket");
+    if (ticket) {
+      sessionStorage.setItem("gatecrasher_ticket", ticket);
+    }
+  }
+
+  function authHeaders() {
+    const h = { "Content-Type": "application/json" };
+    const tok = sessionStorage.getItem(TOKEN_KEY);
+    const pin = sessionStorage.getItem(PIN_KEY);
+    if (tok) h["X-Gatecrasher-Token"] = tok;
+    if (pin) h["X-Gatecrasher-Pin"] = pin;
+    return h;
+  }
+
+  function setMsg(elId, text, isErr) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = isErr ? "msg err" : "msg";
+  }
+
+  async function apiFetch(path, opts) {
+    const res = await fetch(path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.message || ("HTTP " + res.status));
+    }
+    return data;
+  }
+
+  async function refreshAll() {
+    try {
+      const [status, pair, domData] = await Promise.all([
+        apiFetch("/api/v1/status"),
+        apiFetch("/api/v1/pair"),
+        apiFetch("/api/v1/domains")
+      ]);
+      const badges = document.getElementById("status-badges");
+      badges.textContent = "";
+      const addBadge = (label, cls) => {
+        const span = document.createElement("span");
+        span.className = "badge " + (cls || "");
+        span.textContent = label;
+        badges.appendChild(span);
+      };
+      addBadge(status.curl_cffi_available ? "curl_cffi Active" : "Transport: " + status.active_transport,
+        status.curl_cffi_available ? "ok" : "warn");
+      addBadge("Cached: " + status.cached_domains_count, status.cached_domains_count > 0 ? "ok" : "");
+      if (status.local_browser_detected) addBadge("Local CDP Ready", "ok");
+      if (status.upstream_configured) addBadge("Upstream Relay", "ok");
+
+      const authCard = document.getElementById("auth-card");
+      if (pair.auth_required && !sessionStorage.getItem(TOKEN_KEY) && !sessionStorage.getItem(PIN_KEY)) {
+        authCard.classList.remove("hidden");
+      } else {
+        authCard.classList.add("hidden");
+      }
+
+      const ticketsBox = document.getElementById("tickets-box");
+      ticketsBox.textContent = "";
+      if (Array.isArray(domData.pending_tickets) && domData.pending_tickets.length > 0) {
+        ticketsBox.textContent = "Pending verification tickets: " +
+          domData.pending_tickets.map((t) => t.domain).join(", ");
+      }
+
+      const tbody = document.getElementById("domains-tbody");
+      tbody.textContent = "";
+      for (const item of (domData.domains || [])) {
+        const tr = document.createElement("tr");
+        const tdDom = document.createElement("td");
+        tdDom.textContent = item.domain;
+        const tdProf = document.createElement("td");
+        tdProf.textContent = (item.browser_profile || "chrome") + " / " + (item.source || "");
+        const tdStat = document.createElement("td");
+        tdStat.textContent = item.expired ? "Expired" : (item.has_cf_clearance ? "Session Cached" : "Cookies Cached");
+        const tdAct = document.createElement("td");
+
+        const btnTest = document.createElement("button");
+        btnTest.type = "button";
+        btnTest.className = "secondary";
+        btnTest.textContent = "Verify";
+        btnTest.addEventListener("click", () => runTest("https://" + item.domain + "/"));
+
+        const btnDel = document.createElement("button");
+        btnDel.type = "button";
+        btnDel.className = "danger";
+        btnDel.textContent = "Delete";
+        btnDel.addEventListener("click", async () => {
+          try {
+            await apiFetch("/api/v1/domains/" + encodeURIComponent(item.domain), {
+              method: "DELETE",
+              headers: authHeaders()
+            });
+            refreshAll();
+          } catch (e) {
+            setMsg("test-result", e.message, true);
+          }
+        });
+        tdAct.appendChild(btnTest);
+        tdAct.appendChild(document.createTextNode(" "));
+        tdAct.appendChild(btnDel);
+
+        tr.appendChild(tdDom);
+        tr.appendChild(tdProf);
+        tr.appendChild(tdStat);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      }
+    } catch (e) {
+      setMsg("test-result", "Status load error: " + e.message, true);
+    }
+  }
+
+  async function runTest(url) {
+    setMsg("test-result", "Testing " + url + "...", false);
+    try {
+      const res = await apiFetch("/api/v1/domains/test", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ url })
+      });
+      setMsg("test-result", res.domain + ": " + res.verdict + " (" + res.transport + ")", !res.ok);
+    } catch (e) {
+      setMsg("test-result", e.message, true);
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    bootstrapTokenFromUrl();
+    const uaInput = document.getElementById("manual-ua");
+    if (uaInput && !uaInput.value) {
+      uaInput.value = navigator.userAgent || "";
+    }
+
+    document.getElementById("save-pin-btn").addEventListener("click", () => {
+      const val = (document.getElementById("pin-input").value || "").trim();
+      if (val) {
+        sessionStorage.setItem(PIN_KEY, val);
+        sessionStorage.setItem(TOKEN_KEY, val);
+        document.getElementById("pin-input").value = "";
+        refreshAll();
+      }
+    });
+
+    document.getElementById("import-curl-btn").addEventListener("click", async () => {
+      const curl = document.getElementById("curl-input").value;
+      setMsg("curl-msg", "Importing...", false);
+      try {
+        const res = await apiFetch("/api/v1/tokens/import-curl", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ curl })
+        });
+        setMsg("curl-msg", "Imported " + res.domain + " (" + res.cookie_count + " cookies).", false);
+        document.getElementById("curl-input").value = "";
+        refreshAll();
+      } catch (e) {
+        setMsg("curl-msg", e.message, true);
+      }
+    });
+
+    document.getElementById("import-manual-btn").addEventListener("click", async () => {
+      const url = document.getElementById("manual-url").value.trim();
+      const cf = document.getElementById("manual-cf").value.trim();
+      const extra = document.getElementById("manual-extra").value.trim();
+      const ua = document.getElementById("manual-ua").value.trim();
+      const cookies = [];
+      if (cf) cookies.push({ name: "cf_clearance", value: cf, httpOnly: true, secure: true });
+      if (extra) {
+        for (const part of extra.split(";")) {
+          const idx = part.indexOf("=");
+          if (idx > 0) {
+            cookies.push({ name: part.slice(0, idx).trim(), value: part.slice(idx + 1).trim() });
+          }
+        }
+      }
+      setMsg("manual-msg", "Saving...", false);
+      try {
+        const res = await apiFetch("/api/v1/tokens/import", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ url, cookies, userAgent: ua, source: "webui_manual" })
+        });
+        setMsg("manual-msg", "Saved " + res.domain + ".", false);
+        document.getElementById("manual-cf").value = "";
+        refreshAll();
+      } catch (e) {
+        setMsg("manual-msg", e.message, true);
+      }
+    });
+
+    document.getElementById("test-url-btn").addEventListener("click", () => {
+      const url = document.getElementById("test-url-input").value.trim();
+      if (url) runTest(url);
+    });
+    document.getElementById("refresh-btn").addEventListener("click", refreshAll);
+
+    refreshAll();
+  });
+})();
+"""
+
+
+class WebUIAuth:
+    """PIN / per-session pairing token validator with HMAC compare & per-IP rate limiting."""
+
+    def __init__(
+        self,
+        bind_host: str = "127.0.0.1",
+        port: int = 8191,
+        lan_pin: str = "",
+        pairing_token: str | None = None,
+        max_failures_per_min: int = 10,
+    ) -> None:
+        self.bind_host = bind_host
+        self.port = int(port)
+        self.lan_pin = (lan_pin or "").strip()
+        self.pairing_token = pairing_token or secrets.token_urlsafe(24)
+        self.max_failures_per_min = max(1, int(max_failures_per_min))
+        self._lock = threading.Lock()
+        self._failures: dict[str, deque[float]] = {}
+
+    @property
+    def lan_enabled(self) -> bool:
+        return self.bind_host == "0.0.0.0"
+
+    @property
+    def auth_required(self) -> bool:
+        return self.lan_enabled or bool(self.lan_pin)
+
+    def _is_rate_limited(self, client_ip: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            dq = self._failures.get(client_ip)
+            if not dq:
+                return False
+            while dq and (now - dq[0]) > 60.0:
+                dq.popleft()
+            return len(dq) >= self.max_failures_per_min
+
+    def _record_failure(self, client_ip: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            dq = self._failures.setdefault(client_ip, deque())
+            while dq and (now - dq[0]) > 60.0:
+                dq.popleft()
+            dq.append(now)
+
+    def check_auth(
+        self,
+        client_ip: str,
+        headers: Mapping[str, str],
+        query_token: str = "",
+    ) -> tuple[bool, int, str]:
+        if not self.auth_required:
+            return True, 200, ""
+        if self._is_rate_limited(client_ip):
+            return False, 429, "Too many authentication failures; try again in 60 seconds."
+
+        supplied_tokens: list[str] = []
+        for h_name in ("x-gatecrasher-token", "x-gatecrasher-pin", "authorization"):
+            for k, v in headers.items():
+                if k.lower() == h_name and v:
+                    val = v.strip()
+                    if h_name == "authorization" and val.lower().startswith("bearer "):
+                        val = val[7:].strip()
+                    if val:
+                        supplied_tokens.append(val)
+        if query_token:
+            supplied_tokens.append(query_token.strip())
+
+        for cand in supplied_tokens:
+            if self.pairing_token and hmac.compare_digest(cand, self.pairing_token):
+                return True, 200, ""
+            if self.lan_pin and hmac.compare_digest(cand, self.lan_pin):
+                return True, 200, ""
+
+        self._record_failure(client_ip)
+        return False, 401, "Authentication required (valid LAN PIN or pairing token)."
+
+    def is_extension_origin(self, origin: str) -> bool:
+        low = (origin or "").strip().lower()
+        return low.startswith("chrome-extension://") or low.startswith("moz-extension://")
+
+    def validate_host_and_origin(
+        self,
+        host_header: str,
+        origin_header: str,
+        allow_extension_origin: bool = False,
+    ) -> tuple[bool, str, str]:
+        """Validate Host and Origin headers against DNS rebinding and CSRF.
+
+        Returns (ok, cors_allow_origin, error_message).
+        """
+        raw_host = (host_header or "").strip()
+        if not raw_host:
+            return False, "", "Missing Host header"
+
+        # Parse Host safely
+        parsed_host = urlsplit(f"http://{raw_host}")
+        h_name = (parsed_host.hostname or "").lower()
+        h_port = parsed_host.port or 80
+        if not h_name:
+            return False, "", "Invalid Host header"
+
+        if not self.lan_enabled:
+            if h_name not in ("127.0.0.1", "localhost", "::1"):
+                return False, "", "Host header rejected on loopback-only server"
+        if h_port != self.port:
+            return False, "", "Host header port mismatch"
+
+        origin = (origin_header or "").strip()
+        if not origin:
+            # Non-browser callers (Kodi urllib, curl, scripts) omit Origin
+            return True, "", ""
+
+        if allow_extension_origin and self.is_extension_origin(origin):
+            return True, origin, ""
+
+        parsed_origin = urlsplit(origin)
+        o_scheme = (parsed_origin.scheme or "").lower()
+        o_host = (parsed_origin.hostname or "").lower()
+        o_port = parsed_origin.port or (443 if o_scheme == "https" else 80)
+
+        if o_scheme in ("http", "https") and o_host == h_name and o_port == h_port:
+            return True, origin, ""
+
+        return False, "", "Cross-origin request rejected"
+
+
+class WebUIHandler:
+    """Serves /ui static assets and /api/v1/* management JSON endpoints."""
+
+    def __init__(
+        self,
+        router: RequestRouter,
+        vault: SessionVault,
+        auth: WebUIAuth,
+    ) -> None:
+        self.router = router
+        self.vault = vault
+        self.auth = auth
+
+    def get_ui_html(self) -> tuple[int, str, bytes]:
+        return 200, "text/html; charset=utf-8", _UI_HTML.encode("utf-8")
+
+    def get_ui_css(self) -> tuple[int, str, bytes]:
+        return 200, "text/css; charset=utf-8", _UI_CSS.encode("utf-8")
+
+    def get_ui_js(self) -> tuple[int, str, bytes]:
+        return 200, "application/javascript; charset=utf-8", _UI_JS.encode("utf-8")
+
+    def handle_get_status(self) -> tuple[int, dict[str, Any]]:
+        caps = self.router.get_capabilities()
+        return 200, {"status": "ok", **caps}
+
+    def handle_get_pair(self) -> tuple[int, dict[str, Any]]:
+        """Status-only pairing check; never exposes or mints active PINs/tokens."""
+        return 200, {
+            "status": "ok",
+            "lan_enabled": self.auth.lan_enabled,
+            "auth_required": self.auth.auth_required,
+            "pin_configured": bool(self.auth.lan_pin),
+            "pairing_token_active": bool(self.auth.pairing_token),
+        }
+
+    def handle_get_domains(self) -> tuple[int, dict[str, Any]]:
+        return 200, {
+            "status": "ok",
+            "domains": self.vault.list_domain_sessions(redact=True),
+            "pending_tickets": self.vault.list_pending_tickets(),
+        }
+
+    def handle_import_curl(self, payload: Any) -> tuple[int, dict[str, Any]]:
+        if not isinstance(payload, dict):
+            return 400, {"status": "error", "message": "Payload must be a JSON object"}
+        raw_curl = str(payload.get("curl") or "").strip()
+        try:
+            parsed = parse_curl_command(raw_curl)
+        except ValueError as exc:
+            return 400, {"status": "error", "message": str(exc)}
+
+        if not parsed.cookies:
+            return 400, {"status": "error", "message": "No cookies found in cURL command"}
+
+        ttl_s = max(60, int(self.router.config.default_ttl_hours) * 3600)
+        bundle = SessionBundle(
+            domain=parsed.domain,
+            cf_clearance=parsed.cf_clearance,
+            cookies=parsed.cookies,
+            user_agent=parsed.user_agent,
+            sec_ch_ua=parsed.sec_ch_ua,
+            accept_language=parsed.accept_language,
+            browser_profile=parsed.browser_profile,
+            source="webui_curl",
+            last_status=200,
+        )
+        self.vault.upsert_domain_session(bundle, default_ttl_seconds=ttl_s)
+        self.vault.resolve_tickets_for_domain(parsed.domain)
+        return 200, {
+            "status": "ok",
+            "domain": parsed.domain,
+            "cookie_count": len(parsed.cookies),
+            "has_cf_clearance": bool(parsed.cf_clearance),
+            "browser_profile": parsed.browser_profile,
+        }
+
+    def handle_import_tokens(self, payload: Any) -> tuple[int, dict[str, Any]]:
+        if not isinstance(payload, dict):
+            return 400, {"status": "error", "message": "Payload must be a JSON object"}
+
+        raw_url = str(payload.get("url") or payload.get("domain") or "").strip()
+        if not raw_url:
+            return 400, {"status": "error", "message": "Missing url or domain"}
+        if "://" in raw_url:
+            try:
+                validate_http_url(raw_url)
+            except ValueError as exc:
+                return 400, {"status": "error", "message": str(exc)}
+        domain = normalize_domain(raw_url)
+        if not domain:
+            return 400, {"status": "error", "message": "Invalid domain"}
+
+        raw_cookies = payload.get("cookies")
+        cookies: list[CookieItem] = []
+        if isinstance(raw_cookies, list):
+            for item in raw_cookies:
+                if isinstance(item, dict) and item.get("name"):
+                    ck = CookieItem.from_dict(item)
+                    if not ck.domain:
+                        ck.domain = domain
+                    cookies.append(ck)
+
+        cf_val = str(payload.get("cf_clearance") or "").strip()
+        if cf_val and not any(c.name == "cf_clearance" for c in cookies):
+            cookies.append(CookieItem(name="cf_clearance", value=cf_val, domain=domain, httpOnly=True, secure=True))
+        if not cf_val:
+            for c in cookies:
+                if c.name == "cf_clearance" and c.value:
+                    cf_val = c.value
+                    break
+
+        if not cookies:
+            return 400, {"status": "error", "message": "At least one cookie (e.g. cf_clearance) is required"}
+
+        ua = str(payload.get("userAgent") or payload.get("user_agent") or "").strip()
+        sec_ch_ua = str(payload.get("secChUa") or payload.get("sec_ch_ua") or "").strip()
+        accept_lang = str(payload.get("acceptLanguage") or payload.get("accept_language") or "").strip()
+        family = str(payload.get("browserFamily") or payload.get("browser_profile") or "").strip().lower()
+        profile = family or infer_browser_profile(ua, sec_ch_ua)
+        source = str(payload.get("source") or "extension").strip() or "extension"
+        if source not in ("webui_manual", "webui_curl", "extension"):
+            source = "extension"
+
+        ttl_s = max(60, int(self.router.config.default_ttl_hours) * 3600)
+        bundle = SessionBundle(
+            domain=domain,
+            cf_clearance=cf_val,
+            cookies=cookies,
+            user_agent=ua,
+            sec_ch_ua=sec_ch_ua,
+            accept_language=accept_lang,
+            browser_profile=profile,
+            source=source,
+            last_status=200,
+        )
+        self.vault.upsert_domain_session(bundle, default_ttl_seconds=ttl_s)
+        self.vault.resolve_tickets_for_domain(domain)
+        return 200, {
+            "status": "ok",
+            "domain": domain,
+            "cookie_count": len(cookies),
+            "has_cf_clearance": bool(cf_val),
+            "browser_profile": profile,
+        }
+
+    def handle_test_domain(self, payload: Any) -> tuple[int, dict[str, Any]]:
+        if not isinstance(payload, dict):
+            return 400, {"status": "error", "message": "Payload must be a JSON object"}
+        raw_url = str(payload.get("url") or "").strip()
+        try:
+            clean_url = validate_http_url(raw_url)
+        except ValueError as exc:
+            return 400, {"status": "error", "message": f"Invalid URL: {exc}"}
+        result = self.router.test_domain_connection(clean_url)
+        return 200, result
+
+    def handle_delete_domain(self, raw_domain: str) -> tuple[int, dict[str, Any]]:
+        domain = normalize_domain(unquote(raw_domain or ""))
+        if not domain:
+            return 400, {"status": "error", "message": "Invalid domain"}
+        deleted = self.vault.invalidate_domain_session(domain)
+        return 200, {"status": "ok", "domain": domain, "deleted": deleted}

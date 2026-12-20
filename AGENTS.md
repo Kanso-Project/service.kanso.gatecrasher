@@ -1,38 +1,39 @@
 # `service.kanso.gatecrasher` Agent Rules (`AGENTS.md`)
 
-> [!WARNING]
-> **Experimental / Linux-Only PoC — Not Recommended for Android TV Production.**
-> `service.kanso.gatecrasher` spawns headless Chromium + Selenium WebDriver and is published on the `omega/` channel only. For Android TV / low-RAM Kodi hardware, run Gatecrasher / FlareSolverr externally on a Linux/Docker LAN host (`http://<lan-host>:8191/v1`, e.g., `http://192.0.2.10:8191/v1`) instead.
-
-> **Master Rules:** Follow [`../development.kanso/AGENTS.md`](../development.kanso/AGENTS.md) ([GitHub](https://github.com/Kanso-Project/development.kanso/blob/main/AGENTS.md)). Place optional machine-local notes in gitignored `AGENTS.local.md`.
+> **Master Rules:** Follow `development.kanso/AGENTS.md` ([GitHub](https://github.com/Kanso-Project/development.kanso/blob/main/AGENTS.md)). Place optional machine-local notes in gitignored `AGENTS.local.md`.
 
 ## 1. Standalone Verification & Test Commands
 
 ```bash
-ruff check --select E9,F63,F7,F82,F811,F405,F541 service.py
-python3 -m compileall -q -x 'py2_raise\.py' .
+ruff check --select E9,F63,F7,F82,F811,F405,F541 .
+python3 -m compileall -q service.py default.py resources/lib/kanso_gatecrasher
+python3 -W default -W error::ResourceWarning:kanso_gatecrasher -m pytest tests
+PYTHONPATH=resources/lib python3 -m kanso_gatecrasher --help
 ```
 
 ## 2. Purpose & Extension Points (`addon.xml`)
 
-- **Add-on ID:** `service.kanso.gatecrasher` (*Kanso Gatecrasher Service*, `v1.0.0`, `omega/` channel only, **MIT** license).
-- **Extension:** `xbmc.service` (`service.py`) launching a local Waitress/Gatecrasher HTTP proxy (`:8191`) on desktop Linux / Flatpak Kodi.
+- **Add-on ID:** `service.kanso.gatecrasher` (*Kanso Gatecrasher Service*, **MIT** license).
+- **Extensions (ordered per Kodi `CAddonInfo::MainType()`):**
+  1. `xbmc.service` (`service.py`): Live hot-reloading `ThreadingHTTPServer` (`autostart = true` on `127.0.0.1:8191` default; `0.0.0.0` LAN opt-in).
+  2. `xbmc.python.script` (`default.py`, `<provides>executable</provides>`): Program menu (Status, Local PNG QR Code dialog, Test Domain, Clear Vault).
+  3. `xbmc.python.module` (`resources/lib/`): Pure-Python `kanso_gatecrasher` library (`Client`, `fetch_request`, `SessionVault`, `create_server`).
 
-## 3. Dependency (`C-27`) & IPC Contracts
+## 3. Dependency (`C-27`) & Transport Contracts
 
 - **`<requires>`:** Strictly `xbmc.python` (`3.0.1`).
-- **Don't** add `<import addon="plugin.video.kanso"/>` or promote this add-on to Android TV / `piers/` production channels without solving Chromium binary/RAM constraints.
-- **Do** expose the standard Gatecrasher HTTP API (`POST /v1` on `127.0.0.1:8191` or configured host/port) and pass `'returnOnlyCookies': False` from consumers.
+- **Don't** add `<import addon="plugin.video.kanso"/>`, ship compiled `.so`/`.pyd`/`.dll` binaries in `resources/lib/`, or fail boot when `curl_cffi` raises `ImportError`/`OSError`/`RuntimeError` on Android ARM (`noexec`/`dlopen`).
+- **Do** keep `resources/lib/kanso_gatecrasher/` 100% pure Python with guarded dynamic imports for `curl_cffi` and `httpx`/`h2`, streaming C-37 body caps, deterministic session closure, and zero-dependency stdlib fallback.
 
-## 4. Key Entrypoints & Vendored Packages
+## 4. Security, Secret Hygiene & Cross-Invoker State
 
-- `service.py`: Kodi `xbmc.service` wrapper managing Chrome-for-Testing auto-provisioning, userdata path isolation, and Selenium WebDriver teardown.
-- `resources/lib/`: Vendored Gatecrasher/Selenium/Waitress/Requests dependencies (pass `-x 'py2_raise\.py'` to `compileall`).
+- **Don't** log raw `cf_clearance`, `Cookie:` headers, proxy passwords, LAN PINs, or pairing tokens; **don't** write `pairing_token` to `Window(10000)` or expose/mint tokens on `GET /api/v1/pair`; **don't** unlink an open WAL `session_vault.db` file.
+- **Do** persist `pairing_token` exclusively in `0600` `runtime_state.json` (cleared on shutdown), mirror only non-secret `bind_host`/`port`/`running` to `Window(10000)`, validate `Host`/`Origin` on `POST /v1` and `/api/v1/*`, use `hmac.compare_digest()` with per-IP failure rate limiting, serve `/ui/app.js` and `/ui/style.css` separately under `Content-Security-Policy: default-src 'self'`, and clear the vault via SQL `DELETE`.
 
-## 5. Repository Invariants (Don't / Do)
+## 5. CDP, QR & File Hygiene Invariants
 
-- **Experimental Notice Parity:** **Don't** market this add-on as Android TV production-ready. **Do** keep the *Experimental / Linux-Only PoC — Not Recommended for Android TV Production* notice consistent across `README.md`, `addon.xml`, `AGENTS.md`, and `docs/README.md`.
-- **License & File Hygiene:** **Don't** overwrite the **MIT** license (`LICENSE.txt` / `addon.xml`) with GPL or commit executable (`0755`) bits on license/changelog files. **Do** keep `LICENSE.txt`, `changelog.txt`, and vendored `LICENSE` files at `0644` with LF line endings.
+- **Don't** block on Chromium `stderr`, send `Page.navigate` to the browser-level WS, emit `Origin` in the CDP WS handshake, launch headed Interactive mode on headless Linux without `DISPLAY`/`WAYLAND_DISPLAY`, or call external QR APIs.
+- **Do** read `<user-data-dir>/DevToolsActivePort` and resolve a page-level WS target via `/json/list`, render hashed `gatecrasher_qr_<hash8>.png` locally via stdlib `zlib` + `struct`, dispose `QRCodeDialog` in `try ... finally: dlg.close(); del dlg`, and keep `LICENSE.txt`, `changelog.txt`, and `news.txt` at `0644` with UNIX LF and `<= 32`-char dividers.
 - **Git Signing:** Pass `--no-gpg-sign` on `git commit` and `--no-sign` on `git tag` in automated environments without GPG access.
 
 See [README.md](README.md) and [docs/README.md](docs/README.md).

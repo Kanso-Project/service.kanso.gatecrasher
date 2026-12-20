@@ -1,0 +1,151 @@
+# -*- coding: utf-8 -*-
+"""Tests for SessionVault SQLite WAL, domain normalization, interstitial eviction & log redaction."""
+from __future__ import annotations
+
+import os
+import stat
+import pytest
+
+from kanso_gatecrasher.interstitial import (
+    STATE_HARD_BLOCK,
+    STATE_INTERSTITIAL,
+    STATE_OK,
+    STATE_RATE_LIMITED,
+    classify_response,
+)
+from kanso_gatecrasher.models import (
+    CookieItem,
+    GatecrasherRequest,
+    SessionBundle,
+    cookie_matches_host,
+    normalize_domain,
+    parent_domain_candidates,
+    redact_headers,
+    redact_secret,
+)
+from kanso_gatecrasher.router import RequestRouter, RouterConfig
+from kanso_gatecrasher.sessions import SessionManager
+from kanso_gatecrasher.transports.base import BaseTransport, TransportResult
+from kanso_gatecrasher.vault import SessionVault
+
+
+def test_domain_normalization_and_multipart_tld_safety():
+    assert normalize_domain("https://www.Anitaku.com.ro:443/path") == "anitaku.com.ro"
+    assert parent_domain_candidates("sub.anitaku.com.ro") == ["sub.anitaku.com.ro", "anitaku.com.ro"]
+    assert parent_domain_candidates("anitaku.com.ro") == ["anitaku.com.ro"]
+    assert parent_domain_candidates("shop.example.co.uk") == ["shop.example.co.uk", "example.co.uk"]
+    # Never match bare multi-part public suffix
+    assert cookie_matches_host(".com.ro", "anitaku.com.ro") is False
+    assert cookie_matches_host(".co.uk", "example.co.uk") is False
+    assert cookie_matches_host(".anitaku.com.ro", "sub.anitaku.com.ro") is True
+
+
+def test_vault_wal_permissions_persistence_and_sql_delete_clear(tmp_path):
+    with SessionVault(data_dir=tmp_path) as vault:
+        if os.name == "posix":
+            mode = stat.S_IMODE(os.stat(vault.db_path).st_mode)
+            assert mode == 0o600
+
+        bundle = SessionBundle(
+            domain="www.example.com",
+            cf_clearance="super_secret_clearance_value_999",
+            cookies=[
+                CookieItem(name="cf_clearance", value="super_secret_clearance_value_999", domain="example.com", httpOnly=True, secure=True),
+                CookieItem(name="sid", value="sibling_val", domain="example.com"),
+            ],
+            user_agent="Mozilla/5.0 Chrome/131.0.0.0",
+            sec_ch_ua='"Chromium";v="131"',
+            source="webui_curl",
+            last_status=200,
+        )
+        vault.upsert_domain_session(bundle)
+
+        fetched = vault.get_domain_session("https://sub.example.com/page")
+        assert fetched is not None
+        assert fetched.domain == "example.com"
+        assert fetched.cf_clearance == "super_secret_clearance_value_999"
+
+        public_list = vault.list_domain_sessions(redact=True)
+        assert len(public_list) == 1
+        assert "super_secret_clearance_value_999" not in str(public_list[0])
+        assert public_list[0]["has_cf_clearance"] is True
+
+        # SQL DELETE clear_all leaves DB file intact and open
+        vault.clear_all()
+        assert vault.db_path.is_file()
+        assert vault.count_domain_sessions() == 0
+
+
+def test_interstitial_classification():
+    assert classify_response(200, {}, "<html>Hello</html>") == STATE_OK
+    assert classify_response(403, {"cf-mitigated": "challenge"}, "") == STATE_INTERSTITIAL
+    assert classify_response(503, {}, "<title>Just a moment...</title><div id='cf-browser-verification'>") == STATE_INTERSTITIAL
+    assert classify_response(403, {}, "<h1>Sorry, you have been blocked</h1> Error 1020") == STATE_HARD_BLOCK
+    assert classify_response(429, {}, "Too many requests") == STATE_RATE_LIMITED
+
+
+def test_vault_replay_evicts_on_interstitial_and_redacts_logs(tmp_path):
+    logs: list[str] = []
+
+    class _ChallengeThenOkTransport(BaseTransport):
+        name = "test_tr"
+
+        def __init__(self) -> None:
+            self.call_count = 0
+
+        def is_available(self) -> bool:
+            return True
+
+        def fetch(self, url, **kwargs):
+            self.call_count += 1
+            if self.call_count == 1:
+                return TransportResult(
+                    url=url,
+                    status=403,
+                    headers={"cf-mitigated": "challenge"},
+                    body="Just a moment...",
+                    cookies=[],
+                )
+            return TransportResult(
+                url=url,
+                status=200,
+                headers={},
+                body="<html>fresh</html>",
+                cookies=[CookieItem(name="cf_clearance", value="fresh_token_1234567890", domain="example.com")],
+            )
+
+    with SessionVault(data_dir=tmp_path) as vault:
+        vault.upsert_domain_session(
+            SessionBundle(
+                domain="example.com",
+                cf_clearance="expired_secret_token_987654321",
+                user_agent="Mozilla/5.0 Chrome/131.0.0.0",
+            )
+        )
+        tr = _ChallengeThenOkTransport()
+        router = RequestRouter(
+            vault=vault,
+            session_manager=SessionManager(vault),
+            config=RouterConfig(enable_cdp_browser=False),
+            curl_transport=tr,
+            httpx_transport=tr,
+            stdlib_transport=tr,
+            log_fn=lambda m, lvl="info": logs.append(m),
+        )
+        res = router.resolve(GatecrasherRequest(url="https://example.com/watch"))
+        assert res.status == 200
+        assert res.tier == 1
+        assert tr.call_count == 2
+        # Expired secret must never appear in logs
+        assert all("expired_secret_token_987654321" not in line for line in logs)
+        # Vault updated with fresh token
+        updated = vault.get_domain_session("example.com")
+        assert updated is not None
+        assert updated.cf_clearance == "fresh_token_1234567890"
+
+
+def test_secret_redaction_helpers():
+    assert "my_raw_secret" not in redact_secret("my_raw_secret_token_value")
+    hdrs = redact_headers({"Cookie": "cf_clearance=topsecret", "User-Agent": "Chrome/131"})
+    assert "topsecret" not in hdrs["Cookie"]
+    assert hdrs["User-Agent"] == "Chrome/131"

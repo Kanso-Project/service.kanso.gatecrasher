@@ -1,0 +1,221 @@
+# -*- coding: utf-8 -*-
+"""Tests for FlareSolverr-compatible POST /v1 and GET /health protocol & server guards."""
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+import pytest
+
+from kanso_gatecrasher.models import CookieItem, MAX_INBOUND_BODY_BYTES
+from kanso_gatecrasher.router import RequestRouter, RouterConfig
+from kanso_gatecrasher.server import create_server
+from kanso_gatecrasher.sessions import SessionManager
+from kanso_gatecrasher.transports.base import BaseTransport, TransportResult
+from kanso_gatecrasher.vault import SessionVault
+
+
+class _MockTransport(BaseTransport):
+    name = "mock"
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.next_result: TransportResult | None = None
+
+    def is_available(self) -> bool:
+        return True
+
+    def fetch(self, url, method="GET", headers=None, cookies=None, post_data=None, timeout_s=30.0, proxy=None, browser_profile="chrome", max_bytes=4194304):
+        self.calls.append({
+            "url": url,
+            "method": method,
+            "headers": dict(headers or {}),
+            "cookies": list(cookies or []),
+            "post_data": post_data,
+            "timeout_s": timeout_s,
+            "proxy": proxy,
+        })
+        if self.next_result is not None:
+            return self.next_result
+        return TransportResult(
+            url=url,
+            status=200,
+            headers={"Content-Type": "text/html"},
+            body="<html>ok</html>",
+            cookies=[CookieItem(name="cf_clearance", value="tok_secret_123456", domain="example.com", httpOnly=True, secure=True)],
+            user_agent="MockBrowser/1.0",
+            transport_name="mock",
+        )
+
+
+@pytest.fixture()
+def live_server(tmp_path):
+    vault = SessionVault(data_dir=tmp_path)
+    sessions = SessionManager(vault)
+    mock_tr = _MockTransport()
+    router = RequestRouter(
+        vault=vault,
+        session_manager=sessions,
+        config=RouterConfig(prefer_curl_cffi=True, enable_cdp_browser=False),
+        curl_transport=mock_tr,
+        httpx_transport=mock_tr,
+        stdlib_transport=mock_tr,
+    )
+    srv = create_server(host="127.0.0.1", port=0, vault=vault, router=router)
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        yield srv, mock_tr
+    finally:
+        srv.shutdown()
+        t.join(timeout=3.0)
+        srv.close_all()
+        vault.close()
+
+
+def _http_req(port: int, method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+    try:
+        req_headers = dict(headers or {})
+        if body is not None and "Content-Length" not in req_headers:
+            req_headers["Content-Length"] = str(len(body))
+        conn.request(method, path, body=body, headers=req_headers)
+        resp = conn.getresponse()
+        raw = resp.read()
+        return resp.status, dict(resp.getheaders()), raw
+    finally:
+        conn.close()
+
+
+def test_health_endpoint_capabilities(live_server):
+    srv, _ = live_server
+    port = srv.server_address[1]
+    status, headers, raw = _http_req(port, "GET", "/health")
+    assert status == 200
+    data = json.loads(raw)
+    assert data["status"] == "ok"
+    assert data["version"] == "2.0.0"
+    assert "curl_cffi_available" in data
+    assert "cached_domains_count" in data
+    assert headers.get("Cache-Control") == "no-store"
+    assert headers.get("X-Content-Type-Options") == "nosniff"
+    assert headers.get("X-Frame-Options") == "DENY"
+
+
+def test_v1_request_get_and_post_and_return_only_cookies(live_server):
+    srv, mock_tr = live_server
+    port = srv.server_address[1]
+
+    # request.get with maxTimeout (ms -> s) & dict proxy
+    payload = json.dumps({
+        "cmd": "request.get",
+        "url": "https://example.com/page",
+        "maxTimeout": 15000,
+        "returnOnlyCookies": False,
+        "proxy": {"url": "http://192.0.2.50:8080", "username": "u", "password": "secret"},
+        "cookies": [{"name": "pref", "value": "dark", "domain": "example.com"}],
+    }).encode("utf-8")
+    status, _, raw = _http_req(port, "POST", "/v1", body=payload, headers={"Content-Type": "application/json"})
+    assert status == 200
+    data = json.loads(raw)
+    assert data["status"] == "ok"
+    assert data["solution"]["response"] == "<html>ok</html>"
+    assert data["solution"]["userAgent"] == "MockBrowser/1.0"
+    assert any(c["name"] == "cf_clearance" for c in data["solution"]["cookies"])
+    assert mock_tr.calls[-1]["timeout_s"] == 15.0
+    assert mock_tr.calls[-1]["proxy"] == "http://u:secret@192.0.2.50:8080"
+
+    # request.post sets application/x-www-form-urlencoded & honors returnOnlyCookies=True
+    post_payload = json.dumps({
+        "cmd": "request.post",
+        "url": "https://example.com/submit",
+        "postData": "a=1&b=2",
+        "returnOnlyCookies": True,
+    }).encode("utf-8")
+    status2, _, raw2 = _http_req(port, "POST", "/v1", body=post_payload, headers={"Content-Type": "application/json"})
+    assert status2 == 200
+    data2 = json.loads(raw2)
+    assert data2["solution"]["response"] == ""
+    assert mock_tr.calls[-1]["method"] == "POST"
+    assert mock_tr.calls[-1]["post_data"] == "a=1&b=2"
+    assert mock_tr.calls[-1]["headers"].get("Content-Type") == "application/x-www-form-urlencoded"
+
+
+def test_v1_sessions_lifecycle_and_cookie_persistence(live_server):
+    srv, mock_tr = live_server
+    port = srv.server_address[1]
+
+    # create
+    st, _, raw = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "sessions.create", "session": "s1"}).encode())
+    assert st == 200
+    assert json.loads(raw)["session"] == "s1"
+
+    # list
+    st, _, raw = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "sessions.list"}).encode())
+    assert st == 200
+    assert "s1" in json.loads(raw)["sessions"]
+
+    # request using session saves cookies and replays on next request
+    mock_tr.next_result = TransportResult(
+        url="https://session-site.example/step1",
+        status=200,
+        body="step1",
+        cookies=[CookieItem(name="sid_cookie", value="abc123", domain="session-site.example")],
+        user_agent="MockUA",
+    )
+    st, _, _ = _http_req(
+        port,
+        "POST",
+        "/v1",
+        body=json.dumps({"cmd": "request.get", "url": "https://session-site.example/step1", "session": "s1"}).encode(),
+    )
+    assert st == 200
+
+    # Clear domain vault so we verify named_sessions alone replays sid_cookie
+    srv.vault.invalidate_domain_session("session-site.example")
+    mock_tr.next_result = TransportResult(url="https://session-site.example/step2", status=200, body="step2", cookies=[])
+    st, _, _ = _http_req(
+        port,
+        "POST",
+        "/v1",
+        body=json.dumps({"cmd": "request.get", "url": "https://session-site.example/step2", "session": "s1"}).encode(),
+    )
+    assert st == 200
+    sent_names = {c.name for c in mock_tr.calls[-1]["cookies"]}
+    assert "sid_cookie" in sent_names
+
+    # destroy
+    st, _, _ = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "sessions.destroy", "session": "s1"}).encode())
+    assert st == 200
+    st, _, raw = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "sessions.list"}).encode())
+    assert "s1" not in json.loads(raw)["sessions"]
+
+
+def test_v1_rejects_bad_url_schemes_oversized_body_and_csrf_origin(live_server):
+    srv, _ = live_server
+    port = srv.server_address[1]
+
+    # file:// scheme rejected
+    st, _, raw = _http_req(port, "POST", "/v1", body=json.dumps({"cmd": "request.get", "url": "file:///etc/passwd"}).encode())
+    assert st == 400
+    assert json.loads(raw)["status"] == "error"
+
+    # Cross-origin browser Origin on POST /v1 rejected
+    st, _, _ = _http_req(
+        port,
+        "POST",
+        "/v1",
+        body=json.dumps({"cmd": "sessions.list"}).encode(),
+        headers={"Origin": "https://evil.example"},
+    )
+    assert st == 403
+
+    # Oversized Content-Length rejected with 413
+    st, _, _ = _http_req(
+        port,
+        "POST",
+        "/v1",
+        body=b"",
+        headers={"Content-Length": str(MAX_INBOUND_BODY_BYTES + 10)},
+    )
+    assert st == 413

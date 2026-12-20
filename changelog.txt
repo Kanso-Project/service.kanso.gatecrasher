@@ -1,2 +1,8 @@
+Changelog v2.0.0 (2026-12-20):
+- Complete clean-slate pure-Python rewrite for Kodi 21 (Omega) & Kodi 22 (Piers) across Android ARM, Windows, Linux, and macOS.
+- Removed all legacy vendored binaries, Selenium, Bottle, Waitress, and upstream sync tooling.
+- Added three-mode runtime: in-process kanso_gatecrasher library, live hot-reloading Kodi xbmc.service (127.0.0.1:8191 default), and standalone CLI.
+- Added guarded curl_cffi + pure-Python httpx/stdlib transport pipeline, WAL SQLite Session Vault, pure-Python desktop CDP helper, local PNG QR dialog, hardened Web UI, and MV3 browser extension.
+
 Changelog v1.0.0 (2026-12-05):
 - Initial Kanso-Project release (service.kanso.gatecrasher).
