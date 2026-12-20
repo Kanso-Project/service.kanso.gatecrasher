@@ -2,6 +2,7 @@
 """Hardened ThreadingHTTPServer hosting /v1, /health, /ui, and /api/v1/*."""
 from __future__ import annotations
 
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ import threading
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
-from .models import MAX_INBOUND_BODY_BYTES
+from .models import MAX_INBOUND_BODY_BYTES, MAX_REQUEST_TIMEOUT_S
 from .protocol import ProtocolHandler
 from .qr_local import detect_lan_ip
 from .router import RequestRouter, RouterConfig
@@ -73,13 +74,48 @@ class GatecrasherHTTPServer(ThreadingHTTPServer):
                 self.vault.close()
 
 
+_CLIENT_DISCONNECT_ERRNOS = frozenset({
+    errno.EPIPE,
+    errno.ECONNRESET,
+    errno.ECONNABORTED,
+    errno.ETIMEDOUT,
+})
+
+
+def _is_client_disconnect(exc: BaseException) -> bool:
+    if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)):
+        return True
+    if isinstance(exc, OSError) and exc.errno in _CLIENT_DISCONNECT_ERRNOS:
+        return True
+    return False
+
+
 class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def setup(self) -> None:
         super().setup()
         srv: GatecrasherHTTPServer = self.server  # type: ignore[assignment]
-        self.connection.settimeout(srv.socket_timeout_s)
+        req_timeout = float(getattr(getattr(srv.router, "config", None), "request_timeout_s", 30.0) or 30.0)
+        eff_socket_timeout = min(MAX_REQUEST_TIMEOUT_S + 5.0, max(srv.socket_timeout_s, req_timeout + 5.0))
+        self.connection.settimeout(eff_socket_timeout)
+
+    def handle_one_request(self) -> None:
+        try:
+            super().handle_one_request()
+        except OSError as exc:
+            if _is_client_disconnect(exc):
+                self.close_connection = True
+                return
+            raise
+
+    def finish(self) -> None:
+        try:
+            super().finish()
+        except OSError as exc:
+            if _is_client_disconnect(exc):
+                return
+            raise
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         # Never write raw URLs/headers to stderr by default
@@ -92,21 +128,27 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
         body: bytes,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
-        self.send_response(status)
-        if status != 204:
-            if content_type:
-                self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-        self.send_header("Connection", "close")
-        for k, v in SECURITY_HEADERS.items():
-            self.send_header(k, v)
-        if extra_headers:
-            for k, v in extra_headers.items():
-                if v:
-                    self.send_header(k, v)
-        self.end_headers()
-        if status != 204 and body:
-            self.wfile.write(body)
+        try:
+            self.send_response(status)
+            if status != 204:
+                if content_type:
+                    self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            for k, v in SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    if v:
+                        self.send_header(k, v)
+            self.end_headers()
+            if status != 204 and body:
+                self.wfile.write(body)
+        except OSError as exc:
+            if _is_client_disconnect(exc):
+                self.close_connection = True
+                return
+            raise
 
     def _send_json(
         self,
@@ -221,6 +263,10 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 st, data = srv.webui.handle_get_domains()
                 self._send_json(st, data, extra_headers=cors)
                 return
+            if path == "/api/v1/settings":
+                st, data = srv.webui.handle_get_settings()
+                self._send_json(st, data, extra_headers=cors)
+                return
             if path == "/api/v1/vault/export":
                 qs = parse_qs(parsed.query)
                 q_token = (qs.get("token") or [""])[0]
@@ -310,6 +356,10 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 st, data = srv.webui.handle_import_vault(payload)
                 self._send_json(st, data, extra_headers=cors)
                 return
+            if path == "/api/v1/settings":
+                st, data = srv.webui.handle_update_settings(payload)
+                self._send_json(st, data, extra_headers=cors)
+                return
             if path == "/api/v1/domains/test":
                 acquired = srv.semaphore.acquire(timeout=5.0)
                 if not acquired:
@@ -376,6 +426,7 @@ def create_server(
     router: RequestRouter | None = None,
     log_fn: Callable[[str, str], None] | None = None,
     qr_prompt_callback: Callable[[str, str], None] | None = None,
+    settings_save_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> GatecrasherHTTPServer:
     """Create and bind a configured GatecrasherHTTPServer instance."""
     owns_vault = vault is None
@@ -410,7 +461,7 @@ def create_server(
         eff_router._webui_base_url_fn = _webui_url_fn
 
     protocol = ProtocolHandler(eff_router, sessions, log_fn=log_fn)
-    webui = WebUIHandler(eff_router, eff_vault, auth)
+    webui = WebUIHandler(eff_router, eff_vault, auth, settings_save_callback=settings_save_callback)
 
     srv = GatecrasherHTTPServer(
         (host, int(port)),

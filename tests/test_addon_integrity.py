@@ -16,7 +16,7 @@ class TestAddonIntegrity(unittest.TestCase):
         root = ET.parse(REPO_ROOT / "addon.xml").getroot()
         self.assertEqual(root.attrib.get("id"), "service.kanso.gatecrasher")
         self.assertEqual(root.attrib.get("name"), "Kanso Gatecrasher Service")
-        self.assertEqual(root.attrib.get("version"), "2.1.5")
+        self.assertEqual(root.attrib.get("version"), "2.1.6")
         self.assertEqual(root.attrib.get("provider-name"), "Kanso Project")
 
         requires = [imp.attrib.get("addon") for imp in root.findall("./requires/import")]
@@ -88,4 +88,4 @@ class TestAddonIntegrity(unittest.TestCase):
 
     def test_changelog_top_version_matches_addon_xml(self):
         cl_first = (REPO_ROOT / "changelog.txt").read_text(encoding="utf-8").splitlines()[0]
-        self.assertIn("2.1.5", cl_first)
+        self.assertIn("2.1.6", cl_first)

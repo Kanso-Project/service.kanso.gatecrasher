@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from .models import (
     CookieItem,
+    DEFAULT_REQUEST_TIMEOUT_S,
     GatecrasherRequest,
     VERSION,
     clamp_timeout_seconds,
@@ -117,7 +118,12 @@ class ProtocolHandler:
         except ValueError as exc:
             return 400, _error_payload(f"Invalid proxy: {exc}", start_ms)
 
-        timeout_s = clamp_timeout_seconds(payload.get("maxTimeout"), default_s=30.0)
+        default_timeout_s = getattr(
+            getattr(self._router, "config", None),
+            "request_timeout_s",
+            DEFAULT_REQUEST_TIMEOUT_S,
+        )
+        timeout_s = clamp_timeout_seconds(payload.get("maxTimeout"), default_s=default_timeout_s)
         return_only_cookies = bool(payload.get("returnOnlyCookies", False))
         raw_wait = payload.get("waitInSeconds", 0)
         try:

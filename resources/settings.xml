@@ -74,6 +74,18 @@
                         <popup>false</popup>
                     </control>
                 </setting>
+                <setting id="request_timeout" type="integer" label="30037" help="30047">
+                    <level>0</level>
+                    <default>30</default>
+                    <constraints>
+                        <minimum>15</minimum>
+                        <step>5</step>
+                        <maximum>60</maximum>
+                    </constraints>
+                    <control type="slider" format="integer">
+                        <popup>false</popup>
+                    </control>
+                </setting>
             </group>
             <group id="2" label="30030">
                 <setting id="enable_http2" type="boolean" label="30031" help="30041">
@@ -115,9 +127,9 @@
                     <level>1</level>
                     <default>30</default>
                     <constraints>
-                        <minimum>5</minimum>
+                        <minimum>15</minimum>
                         <step>5</step>
-                        <maximum>120</maximum>
+                        <maximum>60</maximum>
                     </constraints>
                     <dependencies>
                         <dependency type="visible">

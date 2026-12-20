@@ -91,6 +91,10 @@ msgctxt "#30036"
 msgid "Upstream Timeout (seconds)"
 msgstr "Upstream Timeout (seconds)"
 
+msgctxt "#30037"
+msgid "Request Timeout (seconds)"
+msgstr "Request Timeout (seconds)"
+
 msgctxt "#30041"
 msgid "Use bundled pure-Python HTTP/2 over Kodi OpenSSL with Chrome-aligned framing; falls back to HTTP/1.1 automatically."
 msgstr "Use bundled pure-Python HTTP/2 over Kodi OpenSSL with Chrome-aligned framing; falls back to HTTP/1.1 automatically."
@@ -108,8 +112,12 @@ msgid "Full /v1 URL of the upstream server (e.g. http://192.0.2.10:8191/v1)."
 msgstr "Full /v1 URL of the upstream server (e.g. http://192.0.2.10:8191/v1)."
 
 msgctxt "#30046"
-msgid "Maximum seconds to wait for the upstream /v1 relay."
-msgstr "Maximum seconds to wait for the upstream /v1 relay."
+msgid "Maximum seconds to wait for the upstream /v1 relay (15-60s)."
+msgstr "Maximum seconds to wait for the upstream /v1 relay (15-60s)."
+
+msgctxt "#30047"
+msgid "Default request timeout in seconds (15-60s). Inbound /v1 maxTimeout values are clamped to 15-60s."
+msgstr "Default request timeout in seconds (15-60s). Inbound /v1 maxTimeout values are clamped to 15-60s."
 
 msgctxt "#30050"
 msgid "Session Vault & Diagnostics"

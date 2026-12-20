@@ -7,13 +7,15 @@ import hmac
 import secrets
 import threading
 import time
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from urllib.parse import unquote, urlsplit
 
 from .curl_parser import parse_curl_command, parse_netscape_cookies
 from .models import (
     CookieItem,
     KNOWN_PROTECTED_DOMAINS,
+    MAX_REQUEST_TIMEOUT_S,
+    MIN_REQUEST_TIMEOUT_S,
     SessionBundle,
     infer_browser_profile,
     normalize_domain,
@@ -105,14 +107,58 @@ _UI_HTML = """<!DOCTYPE html>
   </section>
 
   <section class="card">
-    <h2>3. Netscape cookies.txt &amp; Vault Backup</h2>
-    <p class="hint">Paste Netscape cookies.txt lines (including <code>#HttpOnly_</code>) or export/restore your Session Vault JSON across Kodi devices.</p>
+    <h2>3. Netscape cookies.txt Import</h2>
+    <p class="hint">Paste Netscape <code>cookies.txt</code> lines (including <code>#HttpOnly_</code>) to import sessions directly.</p>
     <textarea id="netscape-input" rows="4" placeholder="#HttpOnly_.example.com&#9;TRUE&#9;/&#9;TRUE&#9;1893456000&#9;cf_clearance&#9;..."></textarea>
     <div class="row">
       <button id="import-netscape-btn" type="button">Import cookies.txt</button>
+      <span id="netscape-msg" class="msg"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>4. Vault Backup</h2>
+    <p class="hint">Export your Session Vault as JSON or paste a saved Vault JSON backup to restore across Kodi devices.</p>
+    <textarea id="vault-json-input" rows="4" placeholder="{&quot;version&quot;:1,&quot;domains&quot;:[...]}"></textarea>
+    <div class="row">
       <button id="export-vault-btn" type="button" class="secondary">Export Vault JSON</button>
       <button id="import-vault-btn" type="button" class="secondary">Restore Vault JSON</button>
-      <span id="netscape-msg" class="msg"></span>
+      <span id="vault-msg" class="msg"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>5. Service Settings</h2>
+    <p class="hint">Adjust live timeouts (15&ndash;60 seconds), Session Vault TTL, keep-alive, and transport options. Changes apply immediately and sync to Kodi add-on settings.</p>
+    <div class="grid">
+      <label>Request Timeout (seconds, 15&ndash;60)
+        <input id="cfg-request-timeout" type="number" min="15" max="60" step="1" value="30">
+      </label>
+      <label>Upstream Timeout (seconds, 15&ndash;60)
+        <input id="cfg-upstream-timeout" type="number" min="15" max="60" step="1" value="30">
+      </label>
+      <label>Default Session TTL (hours, 1&ndash;720)
+        <input id="cfg-default-ttl" type="number" min="1" max="720" step="1" value="24">
+      </label>
+      <label>Keep-Alive Interval (minutes, 0 = Off)
+        <input id="cfg-keepalive-interval" type="number" min="0" max="360" step="15" value="60">
+      </label>
+      <label>DNS-over-HTTPS Endpoint (optional)
+        <input id="cfg-doh-url" type="text" placeholder="https://cloudflare-dns.com/dns-query">
+      </label>
+      <label>Upstream /v1 Endpoint URL (optional)
+        <input id="cfg-upstream-url" type="text" placeholder="http://192.0.2.10:8191/v1">
+      </label>
+    </div>
+    <div class="checks">
+      <label class="chk"><input id="cfg-enable-http2" type="checkbox" checked> Enable Native HTTP/2</label>
+      <label class="chk"><input id="cfg-upstream-enable" type="checkbox"> Enable Upstream /v1 Relay</label>
+      <label class="chk"><input id="cfg-egress-ip" type="checkbox"> Network Egress IP Diagnostics</label>
+      <label class="chk"><input id="cfg-qr-prompt" type="checkbox"> Prompt QR Code on Verification</label>
+    </div>
+    <div class="row">
+      <button id="save-settings-btn" type="button">Save Settings</button>
+      <span id="settings-msg" class="msg"></span>
     </div>
   </section>
 
@@ -155,10 +201,13 @@ body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background:
 .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
 .hint, .steps { color: #9ca3af; font-size: 0.9rem; margin: 0 0 10px; }
 .steps { padding-left: 20px; }
-textarea, input[type=text], input[type=password], select {
+textarea, input[type=text], input[type=password], input[type=number], select {
   width: 100%; background: #0d1117; color: #e6edf3; border: 1px solid #30363d;
   border-radius: 6px; padding: 8px 10px; font-size: 0.9rem;
 }
+.checks { display: flex; flex-wrap: wrap; gap: 14px; margin: 10px 0 4px; }
+label.chk { flex-direction: row; align-items: center; gap: 6px; cursor: pointer; }
+label.chk input[type=checkbox] { width: auto; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-bottom: 10px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: #c9d1d9; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
@@ -222,10 +271,11 @@ _UI_JS = """(function () {
 
   async function refreshAll() {
     try {
-      const [status, pair, domData] = await Promise.all([
+      const [status, pair, domData, cfgData] = await Promise.all([
         apiFetch("/api/v1/status"),
         apiFetch("/api/v1/pair"),
-        apiFetch("/api/v1/domains")
+        apiFetch("/api/v1/domains"),
+        apiFetch("/api/v1/settings")
       ]);
       const badges = document.getElementById("status-badges");
       badges.textContent = "";
@@ -237,9 +287,26 @@ _UI_JS = """(function () {
       };
       addBadge(status.http2_available ? "HTTP/2 Active" : "Transport: " + status.active_transport,
         status.http2_available ? "ok" : "warn");
+      if (status.request_timeout_s) addBadge("Timeout: " + status.request_timeout_s + "s", "");
       addBadge("Cached: " + status.cached_domains_count, status.cached_domains_count > 0 ? "ok" : "");
       if (status.doh_configured) addBadge("DoH Active", "ok");
       if (status.upstream_configured) addBadge("Upstream Relay", "ok");
+
+      if (cfgData && cfgData.settings) {
+        const s = cfgData.settings;
+        const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+        setVal("cfg-request-timeout", s.request_timeout ?? 30);
+        setVal("cfg-upstream-timeout", s.upstream_timeout ?? 30);
+        setVal("cfg-default-ttl", s.default_ttl_hours ?? 24);
+        setVal("cfg-keepalive-interval", s.keepalive_interval_minutes ?? 60);
+        setVal("cfg-doh-url", s.doh_url || "");
+        setVal("cfg-upstream-url", s.upstream_url || "");
+        setChk("cfg-enable-http2", s.enable_http2 !== false);
+        setChk("cfg-upstream-enable", Boolean(s.upstream_enable));
+        setChk("cfg-egress-ip", Boolean(s.egress_ip_check));
+        setChk("cfg-qr-prompt", Boolean(s.interactive_qr_prompt));
+      }
 
       const authCard = document.getElementById("auth-card");
       if (pair.auth_required && !sessionStorage.getItem(TOKEN_KEY) && !sessionStorage.getItem(PIN_KEY)) {
@@ -449,22 +516,22 @@ _UI_JS = """(function () {
     });
 
     document.getElementById("export-vault-btn").addEventListener("click", async () => {
-      setMsg("netscape-msg", "Exporting vault...", false);
+      setMsg("vault-msg", "Exporting vault...", false);
       try {
         const data = await apiFetch("/api/v1/vault/export", {
           method: "GET",
           headers: authHeaders()
         });
-        document.getElementById("netscape-input").value = JSON.stringify(data, null, 2);
-        setMsg("netscape-msg", "Exported " + (data.domains || []).length + " domain(s) into box above.", false);
+        document.getElementById("vault-json-input").value = JSON.stringify(data, null, 2);
+        setMsg("vault-msg", "Exported " + (data.domains || []).length + " domain(s) into box above.", false);
       } catch (e) {
-        setMsg("netscape-msg", e.message, true);
+        setMsg("vault-msg", e.message, true);
       }
     });
 
     document.getElementById("import-vault-btn").addEventListener("click", async () => {
-      const raw = document.getElementById("netscape-input").value.trim();
-      setMsg("netscape-msg", "Restoring vault...", false);
+      const raw = document.getElementById("vault-json-input").value.trim();
+      setMsg("vault-msg", "Restoring vault...", false);
       try {
         const parsed = JSON.parse(raw);
         const res = await apiFetch("/api/v1/vault/import", {
@@ -472,10 +539,47 @@ _UI_JS = """(function () {
           headers: authHeaders(),
           body: JSON.stringify(parsed)
         });
-        setMsg("netscape-msg", "Restored " + res.imported_count + " domain(s).", false);
+        setMsg("vault-msg", "Restored " + res.imported_count + " domain(s).", false);
         refreshAll();
       } catch (e) {
-        setMsg("netscape-msg", e.message, true);
+        setMsg("vault-msg", e.message, true);
+      }
+    });
+
+    document.getElementById("save-settings-btn").addEventListener("click", async () => {
+      const reqTimeout = Number(document.getElementById("cfg-request-timeout").value);
+      const upTimeout = Number(document.getElementById("cfg-upstream-timeout").value);
+      if (!Number.isFinite(reqTimeout) || reqTimeout < 15 || reqTimeout > 60) {
+        setMsg("settings-msg", "Request Timeout must be between 15 and 60 seconds.", true);
+        return;
+      }
+      if (!Number.isFinite(upTimeout) || upTimeout < 15 || upTimeout > 60) {
+        setMsg("settings-msg", "Upstream Timeout must be between 15 and 60 seconds.", true);
+        return;
+      }
+      setMsg("settings-msg", "Saving settings...", false);
+      try {
+        const payload = {
+          request_timeout: Math.round(reqTimeout),
+          upstream_timeout: Math.round(upTimeout),
+          default_ttl_hours: Math.round(Number(document.getElementById("cfg-default-ttl").value)),
+          keepalive_interval_minutes: Math.round(Number(document.getElementById("cfg-keepalive-interval").value)),
+          enable_http2: document.getElementById("cfg-enable-http2").checked,
+          doh_url: document.getElementById("cfg-doh-url").value.trim(),
+          upstream_enable: document.getElementById("cfg-upstream-enable").checked,
+          upstream_url: document.getElementById("cfg-upstream-url").value.trim(),
+          egress_ip_check: document.getElementById("cfg-egress-ip").checked,
+          interactive_qr_prompt: document.getElementById("cfg-qr-prompt").checked
+        };
+        const res = await apiFetch("/api/v1/settings", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify(payload)
+        });
+        setMsg("settings-msg", "Settings saved (timeout: " + res.settings.request_timeout + "s).", false);
+        refreshAll();
+      } catch (e) {
+        setMsg("settings-msg", e.message, true);
       }
     });
 
@@ -628,10 +732,12 @@ class WebUIHandler:
         router: RequestRouter,
         vault: SessionVault,
         auth: WebUIAuth,
+        settings_save_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.router = router
         self.vault = vault
         self.auth = auth
+        self._settings_save_callback = settings_save_callback
 
     def get_ui_html(self) -> tuple[int, str, bytes]:
         return 200, "text/html; charset=utf-8", _UI_HTML.encode("utf-8")
@@ -645,6 +751,116 @@ class WebUIHandler:
     def handle_get_status(self) -> tuple[int, dict[str, Any]]:
         caps = self.router.get_capabilities()
         return 200, {"status": "ok", **caps}
+
+    def _current_settings_dict(self) -> dict[str, Any]:
+        cfg = self.router.config
+        return {
+            "request_timeout": int(round(cfg.request_timeout_s)),
+            "upstream_timeout": int(round(cfg.upstream_timeout_s)),
+            "default_ttl_hours": int(cfg.default_ttl_hours),
+            "keepalive_interval_minutes": int(cfg.keepalive_interval_minutes),
+            "enable_http2": bool(cfg.enable_http2),
+            "doh_url": str(cfg.doh_url or ""),
+            "upstream_enable": bool(cfg.upstream_enable),
+            "upstream_url": str(cfg.upstream_url or ""),
+            "egress_ip_check": bool(cfg.egress_ip_check),
+            "interactive_qr_prompt": bool(cfg.interactive_qr_prompt),
+        }
+
+    def handle_get_settings(self) -> tuple[int, dict[str, Any]]:
+        return 200, {
+            "status": "ok",
+            "settings": self._current_settings_dict(),
+            "bounds": {
+                "min_timeout": int(MIN_REQUEST_TIMEOUT_S),
+                "max_timeout": int(MAX_REQUEST_TIMEOUT_S),
+                "min_ttl_hours": 1,
+                "max_ttl_hours": 720,
+                "min_keepalive_minutes": 0,
+                "max_keepalive_minutes": 360,
+            },
+        }
+
+    def handle_update_settings(self, payload: Any) -> tuple[int, dict[str, Any]]:
+        if not isinstance(payload, dict):
+            return 400, {"status": "error", "message": "Payload must be a JSON object"}
+
+        min_t = int(MIN_REQUEST_TIMEOUT_S)
+        max_t = int(MAX_REQUEST_TIMEOUT_S)
+        router_updates: dict[str, Any] = {}
+        persisted_updates: dict[str, Any] = {}
+
+        if "request_timeout" in payload or "request_timeout_s" in payload:
+            raw_t = payload.get("request_timeout", payload.get("request_timeout_s"))
+            try:
+                val = int(round(float(raw_t)))
+            except (TypeError, ValueError):
+                return 400, {"status": "error", "message": f"request_timeout must be an integer between {min_t} and {max_t}"}
+            if val < min_t or val > max_t:
+                return 400, {"status": "error", "message": f"request_timeout must be between {min_t} and {max_t} seconds"}
+            router_updates["request_timeout_s"] = float(val)
+            persisted_updates["request_timeout"] = val
+
+        if "upstream_timeout" in payload or "upstream_timeout_s" in payload:
+            raw_ut = payload.get("upstream_timeout", payload.get("upstream_timeout_s"))
+            try:
+                val = int(round(float(raw_ut)))
+            except (TypeError, ValueError):
+                return 400, {"status": "error", "message": f"upstream_timeout must be an integer between {min_t} and {max_t}"}
+            if val < min_t or val > max_t:
+                return 400, {"status": "error", "message": f"upstream_timeout must be between {min_t} and {max_t} seconds"}
+            router_updates["upstream_timeout_s"] = float(val)
+            persisted_updates["upstream_timeout"] = val
+
+        if "default_ttl_hours" in payload:
+            try:
+                val = int(round(float(payload["default_ttl_hours"])))
+            except (TypeError, ValueError):
+                return 400, {"status": "error", "message": "default_ttl_hours must be an integer between 1 and 720"}
+            if val < 1 or val > 720:
+                return 400, {"status": "error", "message": "default_ttl_hours must be between 1 and 720"}
+            router_updates["default_ttl_hours"] = val
+            persisted_updates["default_ttl_hours"] = val
+
+        if "keepalive_interval_minutes" in payload:
+            try:
+                val = int(round(float(payload["keepalive_interval_minutes"])))
+            except (TypeError, ValueError):
+                return 400, {"status": "error", "message": "keepalive_interval_minutes must be an integer between 0 and 360"}
+            if val < 0 or val > 360:
+                return 400, {"status": "error", "message": "keepalive_interval_minutes must be between 0 and 360"}
+            router_updates["keepalive_interval_minutes"] = val
+            persisted_updates["keepalive_interval_minutes"] = val
+
+        for bool_key in ("enable_http2", "upstream_enable", "egress_ip_check", "interactive_qr_prompt"):
+            if bool_key in payload:
+                bval = bool(payload[bool_key])
+                router_updates[bool_key] = bval
+                persisted_updates[bool_key] = bval
+
+        for url_key in ("doh_url", "upstream_url"):
+            if url_key in payload:
+                raw_u = str(payload[url_key] or "").strip()
+                if raw_u:
+                    try:
+                        raw_u = validate_http_url(raw_u)
+                    except ValueError as exc:
+                        return 400, {"status": "error", "message": f"Invalid {url_key}: {exc}"}
+                router_updates[url_key] = raw_u
+                persisted_updates[url_key] = raw_u
+
+        if router_updates:
+            self.router.update_config(**router_updates)
+        if persisted_updates and self._settings_save_callback is not None:
+            try:
+                self._settings_save_callback(persisted_updates)
+            except Exception:
+                pass
+
+        return 200, {
+            "status": "ok",
+            "settings": self._current_settings_dict(),
+        }
 
     def handle_get_pair(self) -> tuple[int, dict[str, Any]]:
         """Status-only pairing check; never exposes or mints active PINs/tokens."""

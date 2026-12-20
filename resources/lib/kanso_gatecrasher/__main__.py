@@ -12,7 +12,7 @@ from pathlib import Path
 import signal
 import sys
 
-from .models import VERSION
+from .models import DEFAULT_REQUEST_TIMEOUT_S, VERSION, clamp_timeout_seconds
 from .router import RouterConfig
 from .server import create_server
 from .vault import clear_runtime_state, write_runtime_state
@@ -29,6 +29,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pin", default="", help="Optional LAN PIN protecting mutating Web UI routes")
     parser.add_argument("--max-concurrent", type=int, default=4, help="Max concurrent /v1 requests (default: 4)")
     parser.add_argument("--upstream-url", default="", help="Optional upstream /v1 relay URL")
+    parser.add_argument(
+        "--request-timeout",
+        type=int,
+        default=int(DEFAULT_REQUEST_TIMEOUT_S),
+        help="Default request timeout in seconds (15-60, default: 30)",
+    )
+    parser.add_argument(
+        "--upstream-timeout",
+        type=int,
+        default=int(DEFAULT_REQUEST_TIMEOUT_S),
+        help="Upstream /v1 relay timeout in seconds (15-60, default: 30)",
+    )
     parser.add_argument("--doh-url", default="", help="Optional DNS-over-HTTPS JSON endpoint (https://...)")
     parser.add_argument("--no-http2", action="store_true", help="Disable native pure-Python HTTP/2 transport")
     parser.add_argument("--version", action="version", version=f"kanso_gatecrasher {VERSION}")
@@ -47,8 +59,10 @@ def main(argv: list[str] | None = None) -> int:
     cfg = RouterConfig(
         enable_http2=not args.no_http2,
         doh_url=args.doh_url,
+        request_timeout_s=clamp_timeout_seconds(args.request_timeout),
         upstream_enable=bool(args.upstream_url),
         upstream_url=args.upstream_url,
+        upstream_timeout_s=clamp_timeout_seconds(args.upstream_timeout),
         local_port=args.port,
     )
     server = create_server(

@@ -1,3 +1,9 @@
+Changelog v2.1.6 (2026-12-20):
+- Enforced 15-60s request and upstream timeout bounds across /v1, Kodi add-on settings (new request_timeout setting), CLI (--request-timeout / --upstream-timeout), and dynamic server socket timeouts.
+- Added a live Service Settings panel and /api/v1/settings API to the Web UI that syncs changes directly back into Kodi add-on settings without restarting Kodi.
+- Moved Export Vault JSON and Restore Vault JSON into their own dedicated Vault Backup subsection in the Web UI.
+- Suppressed harmless BrokenPipeError / ConnectionResetError tracebacks in server.py when a client closes a connection early.
+
 Changelog v2.1.5 (2026-12-20):
 - Preserve cached cf_clearance vault sessions across a single transient HTTP 503 burst (without cf-mitigated: challenge) instead of immediately wiping the session; require 2 consecutive 503 failures (or any 403 / cf-mitigated: challenge) before eviction, and reset strikes on any 200 OK.
 

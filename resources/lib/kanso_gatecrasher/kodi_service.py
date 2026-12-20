@@ -90,12 +90,13 @@ def get_settings() -> dict:
     port = _get_int(addon, "port", 8191, minimum=1024, maximum=65535)
     lan_pin = _get_str(addon, "lan_pin", "")
     max_concurrent = _get_int(addon, "max_concurrent", 3, minimum=1, maximum=16)
+    request_timeout = _get_int(addon, "request_timeout", 30, minimum=15, maximum=60)
 
     enable_http2 = _get_bool(addon, "enable_http2", True)
     doh_url = _get_str(addon, "doh_url", "")
     upstream_enable = _get_bool(addon, "upstream_enable", False)
     upstream_url = _get_str(addon, "upstream_url", "")
-    upstream_timeout = _get_int(addon, "upstream_timeout", 30, minimum=5, maximum=120)
+    upstream_timeout = _get_int(addon, "upstream_timeout", 30, minimum=15, maximum=60)
 
     default_ttl_hours = _get_int(addon, "default_ttl_hours", 24, minimum=1, maximum=720)
     keepalive_interval_minutes = _get_int(addon, "keepalive_interval_minutes", 60, minimum=0, maximum=360)
@@ -118,6 +119,7 @@ def get_settings() -> dict:
         "port": port,
         "lan_pin": lan_pin,
         "max_concurrent": max_concurrent,
+        "request_timeout_s": float(request_timeout),
         "enable_http2": enable_http2,
         "doh_url": doh_url,
         "upstream_enable": upstream_enable,
@@ -165,11 +167,60 @@ def _clear_window_state() -> None:
         pass
 
 
+def save_kodi_settings(updates: dict) -> None:
+    """Persist Web UI setting updates back to Kodi add-on settings safely."""
+    try:
+        addon = xbmcaddon.Addon(_ADDON_ID)
+    except Exception:
+        return
+    mapping = {
+        "request_timeout": ("int", "request_timeout"),
+        "upstream_timeout": ("int", "upstream_timeout"),
+        "default_ttl_hours": ("int", "default_ttl_hours"),
+        "keepalive_interval_minutes": ("int", "keepalive_interval_minutes"),
+        "enable_http2": ("bool", "enable_http2"),
+        "doh_url": ("str", "doh_url"),
+        "upstream_enable": ("bool", "upstream_enable"),
+        "upstream_url": ("str", "upstream_url"),
+        "interactive_qr_prompt": ("bool", "interactive_qr_prompt"),
+        "egress_ip_check": ("bool", "egress_ip_check"),
+    }
+    for key, value in (updates or {}).items():
+        spec = mapping.get(key)
+        if not spec:
+            continue
+        kind, setting_id = spec
+        try:
+            if kind == "int":
+                if hasattr(addon, "setSettingInt"):
+                    addon.setSettingInt(setting_id, int(value))
+                else:
+                    addon.setSetting(setting_id, str(int(value)))
+            elif kind == "bool":
+                if hasattr(addon, "setSettingBool"):
+                    addon.setSettingBool(setting_id, bool(value))
+                else:
+                    addon.setSetting(setting_id, "true" if value else "false")
+            else:
+                if hasattr(addon, "setSettingString"):
+                    addon.setSettingString(setting_id, str(value or ""))
+                else:
+                    addon.setSetting(setting_id, str(value or ""))
+        except Exception:
+            pass
+
+
 class GatecrasherServiceController:
     """Manages server lifecycle, hot-reloads, and 0600 runtime_state.json handoff."""
 
-    def __init__(self, settings_loader=get_settings, log_fn=_kodi_log) -> None:
+    def __init__(
+        self,
+        settings_loader=get_settings,
+        settings_saver=save_kodi_settings,
+        log_fn=_kodi_log,
+    ) -> None:
         self._load_settings = settings_loader
+        self._save_settings = settings_saver
         self._log = log_fn
         self._lock = threading.RLock()
         self._server: GatecrasherHTTPServer | None = None
@@ -183,6 +234,7 @@ class GatecrasherServiceController:
         return RouterConfig(
             enable_http2=cfg["enable_http2"],
             doh_url=cfg["doh_url"],
+            request_timeout_s=cfg.get("request_timeout_s", 30.0),
             upstream_enable=cfg["upstream_enable"],
             upstream_url=cfg["upstream_url"],
             upstream_timeout_s=cfg["upstream_timeout_s"],
@@ -213,6 +265,7 @@ class GatecrasherServiceController:
                 self._server.router.update_config(
                     enable_http2=cfg["enable_http2"],
                     doh_url=cfg["doh_url"],
+                    request_timeout_s=cfg.get("request_timeout_s", 30.0),
                     upstream_enable=cfg["upstream_enable"],
                     upstream_url=cfg["upstream_url"],
                     upstream_timeout_s=cfg["upstream_timeout_s"],
@@ -237,6 +290,7 @@ class GatecrasherServiceController:
                     max_concurrent=cfg["max_concurrent"],
                     router_config=router_cfg,
                     log_fn=self._log,
+                    settings_save_callback=self._save_settings,
                 )
             except OSError as exc:
                 self._log(
@@ -298,7 +352,7 @@ class GatecrasherServiceController:
 
         def _worker() -> None:
             try:
-                srv.router.keepalive_cached_sessions(timeout_s=12.0)
+                srv.router.keepalive_cached_sessions()
             except Exception:
                 pass
             finally:

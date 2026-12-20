@@ -11,8 +11,10 @@ from urllib.parse import urlsplit
 from ..header_profiles import create_browser_tls_context
 from ..models import (
     CookieItem,
+    DEFAULT_REQUEST_TIMEOUT_S,
     DEFAULT_USER_AGENT,
     MAX_RESPONSE_BYTES,
+    clamp_timeout_seconds,
     validate_http_url,
 )
 from .base import (
@@ -44,9 +46,14 @@ class UpstreamTransport:
 
     name = "upstream"
 
-    def __init__(self, upstream_url: str = "", timeout_s: float = 30.0, local_port: int | None = None) -> None:
+    def __init__(
+        self,
+        upstream_url: str = "",
+        timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S,
+        local_port: int | None = None,
+    ) -> None:
         self.upstream_url = (upstream_url or "").strip()
-        self.timeout_s = max(1.0, float(timeout_s))
+        self.timeout_s = clamp_timeout_seconds(timeout_s)
         self.local_port = local_port
 
     def is_configured(self) -> bool:
@@ -77,7 +84,7 @@ class UpstreamTransport:
         if is_self_relay(target, self.local_port):
             raise TransportError("Upstream relay aborted: upstream URL points to local loopback port")
 
-        eff_timeout = float(timeout_s or self.timeout_s)
+        eff_timeout = clamp_timeout_seconds(timeout_s, default_s=self.timeout_s)
         payload: dict[str, object] = {
             "cmd": "request.post" if method.upper() == "POST" else "request.get",
             "url": url,

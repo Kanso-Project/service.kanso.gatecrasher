@@ -76,7 +76,12 @@ def test_webui_serves_strict_csp_and_separate_assets(lan_server):
     assert b"/ui/app.js" in html
     assert b"/ui/style.css" in html
     assert b"<script>" not in html
-    assert b"Netscape cookies.txt" in html
+    assert b"3. Netscape cookies.txt Import" in html
+    assert b"4. Vault Backup" in html
+    assert b'id="vault-json-input"' in html
+    assert b"5. Service Settings" in html
+    assert b'id="cfg-request-timeout"' in html
+    assert b'min="15" max="60"' in html
 
     st_js, _, js = _req(port, "GET", "/ui/app.js")
     assert st_js == 200
@@ -444,3 +449,115 @@ def test_local_qr_png_generation_stale_pruning_and_udp_probe(tmp_path):
 
     ip = detect_lan_ip()
     assert isinstance(ip, str) and len(ip.split(".")) == 4
+
+
+def test_webui_settings_api_timeout_bounds_and_callback(tmp_path):
+    saved_updates: list[dict] = []
+    vault = SessionVault(data_dir=tmp_path)
+    sessions = SessionManager(vault)
+    tr = _DiagTransport(status=200)
+    router = RequestRouter(
+        vault=vault,
+        session_manager=sessions,
+        config=RouterConfig(enable_http2=False, request_timeout_s=30.0, upstream_timeout_s=30.0),
+        h2_transport=tr,
+        stdlib_transport=tr,
+    )
+    srv = create_server(
+        host="0.0.0.0",
+        port=0,
+        lan_pin="123456",
+        vault=vault,
+        router=router,
+        settings_save_callback=lambda upd: saved_updates.append(dict(upd)),
+    )
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        token = srv.pairing_token
+
+        st_get, _, raw_get = _req(port, "GET", "/api/v1/settings")
+        assert st_get == 200
+        data_get = json.loads(raw_get)
+        assert data_get["settings"]["request_timeout"] == 30
+        assert data_get["settings"]["upstream_timeout"] == 30
+        assert data_get["bounds"]["min_timeout"] == 15
+        assert data_get["bounds"]["max_timeout"] == 60
+
+        # Unauthenticated POST rejected when LAN PIN is set
+        st_unauth, _, _ = _req(
+            port,
+            "POST",
+            "/api/v1/settings",
+            body=json.dumps({"request_timeout": 45}).encode(),
+        )
+        assert st_unauth == 401
+
+        # Out-of-range timeouts rejected (< 15 or > 60)
+        for bad_val in (0, 14, 61, 120):
+            st_bad, _, _ = _req(
+                port,
+                "POST",
+                "/api/v1/settings",
+                body=json.dumps({"request_timeout": bad_val}).encode(),
+                headers={"X-Gatecrasher-Token": token},
+            )
+            assert st_bad == 400
+
+            st_bad_up, _, _ = _req(
+                port,
+                "POST",
+                "/api/v1/settings",
+                body=json.dumps({"upstream_timeout": bad_val}).encode(),
+                headers={"X-Gatecrasher-Token": token},
+            )
+            assert st_bad_up == 400
+
+        # Valid boundaries (15 and 60) accepted and persisted via callback
+        st_ok, _, raw_ok = _req(
+            port,
+            "POST",
+            "/api/v1/settings",
+            body=json.dumps({
+                "request_timeout": 60,
+                "upstream_timeout": 15,
+                "default_ttl_hours": 48,
+                "keepalive_interval_minutes": 30,
+                "enable_http2": True,
+            }).encode(),
+            headers={"X-Gatecrasher-Token": token},
+        )
+        assert st_ok == 200
+        res_ok = json.loads(raw_ok)
+        assert res_ok["settings"]["request_timeout"] == 60
+        assert res_ok["settings"]["upstream_timeout"] == 15
+        assert router.config.request_timeout_s == 60.0
+        assert router.config.upstream_timeout_s == 15.0
+        assert router.config.default_ttl_hours == 48
+        assert saved_updates and saved_updates[-1]["request_timeout"] == 60
+        assert saved_updates[-1]["upstream_timeout"] == 15
+    finally:
+        srv.shutdown()
+        t.join(timeout=3.0)
+        srv.close_all()
+        vault.close()
+
+
+def test_server_swallows_broken_pipe_on_abrupt_client_disconnect(lan_server):
+    import socket
+
+    srv, _ = lan_server
+    port = srv.server_address[1]
+
+    # Connect, send a valid GET /api/v1/domains, then immediately abort socket with RST/close
+    sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+    try:
+        sock.sendall(f"GET /api/v1/domains HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode("ascii"))
+    finally:
+        sock.close()
+
+    # Subsequent request still succeeds cleanly
+    st, _, raw = _req(port, "GET", "/health")
+    assert st == 200
+    assert json.loads(raw)["status"] == "ok"

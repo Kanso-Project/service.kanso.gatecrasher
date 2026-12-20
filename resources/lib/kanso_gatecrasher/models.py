@@ -7,7 +7,12 @@ import re
 from typing import Any, Mapping
 from urllib.parse import quote, urlsplit
 
-VERSION = "2.1.5"
+VERSION = "2.1.6"
+
+# Request timeout bounds (seconds)
+MIN_REQUEST_TIMEOUT_S = 15.0
+MAX_REQUEST_TIMEOUT_S = 60.0
+DEFAULT_REQUEST_TIMEOUT_S = 30.0
 
 # C-37 32-bit Android ARM memory safety bounds
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # 4 MiB
@@ -224,19 +229,20 @@ def normalize_proxy(proxy: Any) -> tuple[str | None, str]:
 
 def clamp_timeout_seconds(
     max_timeout_raw: Any,
-    default_s: float = 30.0,
-    min_s: float = 1.0,
-    max_s: float = 120.0,
+    default_s: float = DEFAULT_REQUEST_TIMEOUT_S,
+    min_s: float = MIN_REQUEST_TIMEOUT_S,
+    max_s: float = MAX_REQUEST_TIMEOUT_S,
 ) -> float:
     """Auto-normalize FlareSolverr maxTimeout (<1000 = seconds, >=1000 = ms) into clamped float seconds."""
+    clamped_default = float(max(min_s, min(max_s, float(default_s))))
     if max_timeout_raw is None or max_timeout_raw == "":
-        return float(default_s)
+        return clamped_default
     try:
         val = float(max_timeout_raw)
     except (TypeError, ValueError):
-        return float(default_s)
+        return clamped_default
     if val <= 0:
-        return float(default_s)
+        return clamped_default
     sec = val if val < 1000.0 else (val / 1000.0)
     return float(max(min_s, min(max_s, sec)))
 

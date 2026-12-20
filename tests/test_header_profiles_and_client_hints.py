@@ -98,9 +98,13 @@ def test_smart_max_timeout_seconds_and_milliseconds():
     assert clamp_timeout_seconds(45.5) == 45.5
     assert clamp_timeout_seconds(15000) == 15.0
     assert clamp_timeout_seconds(60000) == 60.0
-    assert clamp_timeout_seconds(999999) == 120.0
-    assert clamp_timeout_seconds(0.2) == 1.0
+    assert clamp_timeout_seconds(999999) == 60.0
+    assert clamp_timeout_seconds(120) == 60.0
+    assert clamp_timeout_seconds(0.2) == 15.0
+    assert clamp_timeout_seconds(5000) == 15.0
     assert clamp_timeout_seconds(None, default_s=25.0) == 25.0
+    assert clamp_timeout_seconds(None, default_s=5.0) == 15.0
+    assert clamp_timeout_seconds(None, default_s=90.0) == 60.0
 
 
 def test_vault_idempotent_v20_to_v21_migration_and_export_import(tmp_path):

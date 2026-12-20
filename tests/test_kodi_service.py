@@ -20,6 +20,7 @@ def test_service_cross_invoker_handoff_in_place_reload_and_shutdown(tmp_path):
         "port": 0,
         "lan_pin": "",
         "max_concurrent": 3,
+        "request_timeout_s": 30.0,
         "enable_http2": True,
         "doh_url": "",
         "upstream_enable": False,
@@ -59,6 +60,7 @@ def test_service_cross_invoker_handoff_in_place_reload_and_shutdown(tmp_path):
         assert health["http2_available"] is True
 
         # Non-socket setting change hot-reloads RequestRouter in-place WITHOUT recreating server
+        cfg["request_timeout_s"] = 45.0
         cfg["default_ttl_hours"] = 48
         cfg["enable_http2"] = False
         cfg["doh_url"] = "https://cloudflare-dns.com/dns-query"
@@ -66,6 +68,7 @@ def test_service_cross_invoker_handoff_in_place_reload_and_shutdown(tmp_path):
         cfg["upstream_url"] = "http://192.0.2.10:8191/v1"
         controller.apply_settings()
         assert controller._server is first_server
+        assert controller._server.router.config.request_timeout_s == 45.0
         assert controller._server.router.config.default_ttl_hours == 48
         assert controller._server.router.config.enable_http2 is False
         assert controller._server.router.config.doh_url == "https://cloudflare-dns.com/dns-query"

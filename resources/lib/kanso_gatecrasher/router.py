@@ -11,11 +11,13 @@ from .doh import DoHResolver
 from .interstitial import STATE_HARD_BLOCK, STATE_INTERSTITIAL, STATE_OK, classify_response
 from .models import (
     CookieItem,
+    DEFAULT_REQUEST_TIMEOUT_S,
     DEFAULT_USER_AGENT,
     GatecrasherRequest,
     GatecrasherResponse,
     KNOWN_PROTECTED_DOMAINS,
     SessionBundle,
+    clamp_timeout_seconds,
     infer_browser_profile,
     normalize_domain,
     normalize_proxy,
@@ -34,14 +36,19 @@ from .vault import SessionVault
 class RouterConfig:
     enable_http2: bool = True
     doh_url: str = ""
+    request_timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S
     upstream_enable: bool = False
     upstream_url: str = ""
-    upstream_timeout_s: float = 30.0
+    upstream_timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S
     default_ttl_hours: int = 24
     keepalive_interval_minutes: int = 60
     interactive_qr_prompt: bool = False
     egress_ip_check: bool = False
     local_port: int = 8191
+
+    def __post_init__(self) -> None:
+        self.request_timeout_s = clamp_timeout_seconds(self.request_timeout_s)
+        self.upstream_timeout_s = clamp_timeout_seconds(self.upstream_timeout_s)
 
 
 def _merge_cookies(*groups: list[CookieItem]) -> list[CookieItem]:
@@ -100,6 +107,8 @@ class RequestRouter:
         with self._lock:
             for key, value in kwargs.items():
                 if hasattr(self.config, key):
+                    if key in ("request_timeout_s", "upstream_timeout_s"):
+                        value = clamp_timeout_seconds(value)
                     setattr(self.config, key, value)
 
     def _get_doh_resolver(self) -> DoHResolver | None:
@@ -161,6 +170,7 @@ class RequestRouter:
     def get_capabilities(self) -> dict[str, Any]:
         with self._lock:
             enable_h2 = self.config.enable_http2
+            req_timeout = int(round(self.config.request_timeout_s))
         upstream = self._get_upstream()
         return {
             "http2_available": bool(enable_h2 and self._h2.is_available()),
@@ -168,6 +178,7 @@ class RequestRouter:
             "upstream_configured": bool(upstream and upstream.is_configured()),
             "cached_domains_count": self.vault.count_domain_sessions(),
             "active_transport": self._pick_http_transport().name,
+            "request_timeout_s": req_timeout,
         }
 
     def _persist_success(
@@ -455,8 +466,9 @@ class RequestRouter:
             content_type=result.content_type,
         )
 
-    def keepalive_cached_sessions(self, timeout_s: float = 12.0) -> dict[str, str]:
+    def keepalive_cached_sessions(self, timeout_s: float | None = None) -> dict[str, str]:
         """Send a lightweight Tier 0 GET to cached cf_clearance domains to slide TTL & refresh sibling cookies."""
+        eff_timeout = clamp_timeout_seconds(timeout_s, default_s=self.config.request_timeout_s)
         verify_map = {item["domain"]: item["verify_url"] for item in KNOWN_PROTECTED_DOMAINS}
         results: dict[str, str] = {}
         for entry in self.vault.list_domain_sessions(redact=True):
@@ -469,7 +481,7 @@ class RequestRouter:
             req = GatecrasherRequest(
                 url=target_url,
                 method="GET",
-                timeout_s=float(timeout_s),
+                timeout_s=eff_timeout,
                 allow_tier2=False,
                 allow_tier3=False,
                 kanso_mode="direct_only",
@@ -485,17 +497,18 @@ class RequestRouter:
                 results[domain] = "network_error"
         return results
 
-    def test_domain_connection(self, url: str, timeout_s: float = 15.0) -> dict[str, Any]:
+    def test_domain_connection(self, url: str, timeout_s: float | None = None) -> dict[str, Any]:
         """Run a live fetch using the exact transport Kodi uses and return actionable diagnostics."""
         clean_url = validate_http_url(url)
         domain = normalize_domain(clean_url)
         vault_bundle = self.vault.get_domain_session(domain)
         transport = self._pick_http_transport()
+        eff_timeout = clamp_timeout_seconds(timeout_s, default_s=self.config.request_timeout_s)
 
         req = GatecrasherRequest(
             url=clean_url,
             method="GET",
-            timeout_s=float(timeout_s),
+            timeout_s=eff_timeout,
             allow_tier2=False,
             allow_tier3=False,
             kanso_mode="direct_only",
@@ -571,7 +584,7 @@ class Client:
         headers: dict[str, str] | None = None,
         cookies: list[dict[str, Any]] | list[CookieItem] | None = None,
         session: str | None = None,
-        timeout_s: float = 30.0,
+        timeout_s: float | None = None,
         proxy: Any = None,
         return_only_cookies: bool = False,
     ) -> GatecrasherResponse:
@@ -591,7 +604,7 @@ class Client:
             cookies=parsed_cookies,
             session=session,
             return_only_cookies=return_only_cookies,
-            timeout_s=float(timeout_s),
+            timeout_s=clamp_timeout_seconds(timeout_s, default_s=self.router.config.request_timeout_s),
             proxy=proxy_url,
             proxy_redacted=proxy_redacted,
         )
@@ -615,7 +628,7 @@ def fetch_request(
     headers: dict[str, str] | None = None,
     cookies: list[dict[str, Any]] | list[CookieItem] | None = None,
     session: str | None = None,
-    timeout_s: float = 30.0,
+    timeout_s: float | None = None,
     proxy: Any = None,
     data_dir: str | None = None,
     return_only_cookies: bool = False,

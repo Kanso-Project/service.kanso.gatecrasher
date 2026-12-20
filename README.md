@@ -31,16 +31,16 @@
 ## Wire-Compatible `/v1` & Management APIs
 
 - `POST /v1`: `request.get`, `request.post`, `sessions.create`, `sessions.list`, `sessions.destroy` (with smart seconds/milliseconds `maxTimeout` normalization, `waitInSeconds`, and `contentType`)
-- `GET /health`: Active runtime capabilities (`http2_available`, `doh_configured`, `upstream_configured`, `cached_domains_count`, `active_transport`, `version`)
-- `GET /ui`, `GET /ui/app.js`, `GET /ui/style.css`: Strict `Content-Security-Policy: default-src 'self'` Web UI
-- `GET /api/v1/status`, `GET /api/v1/pair`, `GET /api/v1/domains`
-- Authenticated routes: `POST /api/v1/tokens/import-curl`, `POST /api/v1/tokens/import`, `POST /api/v1/tokens/import-netscape`, `GET /api/v1/vault/export`, `POST /api/v1/vault/import`, `POST /api/v1/domains/test`, `DELETE /api/v1/domains/<domain>`
+- `GET /health`: Active runtime capabilities (`http2_available`, `doh_configured`, `upstream_configured`, `cached_domains_count`, `active_transport`, `request_timeout_s`, `version`)
+- `GET /ui`, `GET /ui/app.js`, `GET /ui/style.css`: Strict `Content-Security-Policy: default-src 'self'` Web UI (cURL import, manual form, Netscape `cookies.txt`, dedicated Vault Backup section, live Service Settings panel, and Domain Diagnostics)
+- `GET /api/v1/status`, `GET /api/v1/pair`, `GET /api/v1/domains`, `GET /api/v1/settings`
+- Authenticated routes: `POST /api/v1/tokens/import-curl`, `POST /api/v1/tokens/import`, `POST /api/v1/tokens/import-netscape`, `GET /api/v1/vault/export`, `POST /api/v1/vault/import`, `POST /api/v1/settings`, `POST /api/v1/domains/test`, `DELETE /api/v1/domains/<domain>`
 
 ## Package Structure
 
 ```text
 service.kanso.gatecrasher/
-├── addon.xml                              # Kodi 21/22 manifest (v2.1.4, MIT, xbmc.service + script + module)
+├── addon.xml                              # Kodi 21/22 manifest (v2.1.6, MIT, xbmc.service + script + module)
 ├── service.py                             # Thin Kodi xbmc.service wrapper -> kanso_gatecrasher.kodi_service
 ├── default.py                             # Thin Kodi xbmc.python.script wrapper -> kanso_gatecrasher.kodi_ui
 ├── resources/
@@ -60,7 +60,7 @@ service.kanso.gatecrasher/
 │       ├── kodi_service.py / kodi_ui.py   # Kodi hot-reload daemon, 0600 runtime_state.json handoff & QR WindowDialog
 │       └── __main__.py                    # Standalone CLI entrypoint (python3 -m kanso_gatecrasher)
 ├── extras/browser-extension/              # Optional Manifest V3 Chrome/Edge/Firefox (desktop + Android) sync helper
-└── tests/                                 # Offline pytest suite (36 tests, zero non-loopback network calls)
+└── tests/                                 # Offline pytest suite (zero non-loopback network calls)
 ```
 
 ## Documentation & License

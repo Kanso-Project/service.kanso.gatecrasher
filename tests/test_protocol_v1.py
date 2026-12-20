@@ -116,7 +116,8 @@ def test_health_endpoint_capabilities(live_server):
     assert status == 200
     data = json.loads(raw)
     assert data["status"] == "ok"
-    assert data["version"] == VERSION == "2.1.5"
+    assert data["version"] == VERSION == "2.1.6"
+    assert data["request_timeout_s"] == 30
     assert data["http2_available"] is True
     assert "doh_configured" in data
     assert "cached_domains_count" in data

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="service.kanso.gatecrasher" name="Kanso Gatecrasher Service" provider-name="Kanso Project" version="2.1.5">
+<addon id="service.kanso.gatecrasher" name="Kanso Gatecrasher Service" provider-name="Kanso Project" version="2.1.6">
     <requires>
         <import addon="xbmc.python" version="3.0.1"/>
     </requires>
@@ -16,7 +16,7 @@
         <source>https://github.com/Kanso-Project/service.kanso.gatecrasher</source>
         <summary lang="en_GB">Self-contained pure-Python HTTP/2 proxy, DoH resolver, Session Vault &amp; QR Web UI for Kodi 21/22.</summary>
         <description lang="en_GB">100% pure-Python Kanso Gatecrasher Service requiring zero external software or browsers across Android ARM, Windows, Linux, and macOS: importable kanso_gatecrasher library, local /v1 HTTP proxy (127.0.0.1:8191 default, opt-in LAN), bundled pure-Python HTTP/2 with Chrome-aligned framing and headers, stdlib DNS-over-HTTPS, WAL SQLite Session Vault, and hardened Web UI with local PNG QR import.</description>
-        <news>v2.1.5: Preserve cached cf_clearance vault sessions across single transient HTTP 503 burst responses without cf-mitigated challenge headers (evict on 403/cf-mitigated or 2 consecutive 503 failures).</news>
+        <news>v2.1.6: Enforce 15-60s request/upstream timeout bounds in Kodi add-on settings &amp; new Web UI Service Settings panel, move Vault JSON Export/Restore to a dedicated Vault Backup section, and cleanly suppress BrokenPipeError on abrupt client disconnects.</news>
         <assets>
             <icon>icon.png</icon>
         </assets>
