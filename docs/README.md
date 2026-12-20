@@ -1,6 +1,6 @@
 # `service.kanso.gatecrasher` Documentation
 
-- **Add-on ID:** `service.kanso.gatecrasher` (`v2.1.4`, MIT license, 100% pure Python, zero external software)
+- **Add-on ID:** `service.kanso.gatecrasher` (MIT license, 100% pure Python, zero external software)
 - **Extensions:** `xbmc.service` (`service.py`), `xbmc.python.script` (`default.py`), `xbmc.python.module` (`resources/lib/kanso_gatecrasher/`)
 - **Primary Target:** Android ARM (`armeabi-v7a`, `arm64-v8a`) with zero external browsers or native binaries + full Windows, Linux, and macOS support
 
