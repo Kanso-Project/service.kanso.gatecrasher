@@ -1,9 +1,8 @@
 ================================
-[B]KANSO GATECRASHER v2.1.3[/B]
-Keep-Alive & Pinned Domains UI
+[B]KANSO GATECRASHER v2.1.4[/B]
+Secret-Free /v1 Request Logging
 ================================
 
-v2.1.3 Highlights:
-  * Always lists animepahe.pw & wcostream.tv in Web UI (Unconfigured + Open)
-  * Background Session Keep-Alive (60m default) slides TTL & refreshes cookies
-  * Raised max Session Vault TTL to 720 hours (30 days)
+v2.1.4 Highlights:
+  * Logs every /v1 call (domain, status, tier, transport, state) with zero secrets
+  * Logs /api/v1/domains/test verdicts and warns on POST / missing /v1

@@ -205,6 +205,7 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 allow_extension_origin=True,
             )
             if not ok:
+                srv.log_fn(f"{self.command} {path} rejected (403): {err}", "warning")
                 self._send_json(403, {"status": "error", "message": err})
                 return
             cors = self._cors_headers(allow_origin)
@@ -250,6 +251,7 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 allow_extension_origin=False,
             )
             if not ok:
+                srv.log_fn(f"{self.command} {path} rejected (403): {err}", "warning")
                 self._send_json(403, {"status": "error", "message": err})
                 return
 
@@ -277,6 +279,7 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 allow_extension_origin=True,
             )
             if not ok:
+                srv.log_fn(f"{self.command} {path} rejected (403): {err}", "warning")
                 self._send_json(403, {"status": "error", "message": err})
                 return
             cors = self._cors_headers(allow_origin)
@@ -314,11 +317,18 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                     return
                 try:
                     st, data = srv.webui.handle_test_domain(payload)
+                    srv.log_fn(
+                        f"/api/v1/domains/test {data.get('domain', '?')} -> "
+                        f"{data.get('verdict', '?')} ({data.get('transport', '?')})",
+                        "info",
+                    )
                     self._send_json(st, data, extra_headers=cors)
                 finally:
                     srv.semaphore.release()
                 return
 
+        if path == "/":
+            srv.log_fn("POST / rejected (404) — callers must use /v1 (e.g. http://127.0.0.1:8191/v1)", "warning")
         self._send_json(404, {"status": "error", "message": "Not found"})
 
     def do_DELETE(self) -> None:  # noqa: N802
@@ -336,6 +346,7 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 allow_extension_origin=True,
             )
             if not ok:
+                srv.log_fn(f"{self.command} {path} rejected (403): {err}", "warning")
                 self._send_json(403, {"status": "error", "message": err})
                 return
             cors = self._cors_headers(allow_origin)

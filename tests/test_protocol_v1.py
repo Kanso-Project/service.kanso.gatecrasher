@@ -67,14 +67,23 @@ def live_server(tmp_path):
     vault = SessionVault(data_dir=tmp_path)
     sessions = SessionManager(vault)
     mock_tr = _MockTransport()
+    logs: list[tuple[str, str]] = []
     router = RequestRouter(
         vault=vault,
         session_manager=sessions,
         config=RouterConfig(enable_http2=True),
         h2_transport=mock_tr,
         stdlib_transport=mock_tr,
+        log_fn=lambda msg, level="info": logs.append((level, msg)),
     )
-    srv = create_server(host="127.0.0.1", port=0, vault=vault, router=router)
+    srv = create_server(
+        host="127.0.0.1",
+        port=0,
+        vault=vault,
+        router=router,
+        log_fn=lambda msg, level="info": logs.append((level, msg)),
+    )
+    srv._test_logs = logs
     t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     t.start()
     try:
@@ -107,7 +116,7 @@ def test_health_endpoint_capabilities(live_server):
     assert status == 200
     data = json.loads(raw)
     assert data["status"] == "ok"
-    assert data["version"] == VERSION == "2.1.3"
+    assert data["version"] == VERSION == "2.1.4"
     assert data["http2_available"] is True
     assert "doh_configured" in data
     assert "cached_domains_count" in data
@@ -230,3 +239,27 @@ def test_v1_rejects_bad_url_schemes_oversized_body_and_csrf_origin(live_server):
         headers={"Content-Length": str(MAX_INBOUND_BODY_BYTES + 10)},
     )
     assert st == 413
+
+
+def test_v1_logs_secret_free_telemetry_and_warns_on_post_root(live_server):
+    srv, _ = live_server
+    port = srv.server_address[1]
+    srv._test_logs.clear()
+
+    payload = json.dumps({
+        "cmd": "request.get",
+        "url": "https://animepahe.pw/api?m=search&secret_q=topsecret",
+        "cookies": [{"name": "cf_clearance", "value": "raw_secret_cf_999999", "domain": "animepahe.pw"}],
+    }).encode("utf-8")
+    st, _, _ = _http_req(port, "POST", "/v1", body=payload, headers={"Content-Type": "application/json"})
+    assert st == 200
+    assert any(
+        lvl == "info" and "/v1 request.get animepahe.pw -> status=200" in msg
+        for lvl, msg in srv._test_logs
+    )
+    # Never log raw cookies or query string secrets
+    assert all("raw_secret_cf_999999" not in msg and "topsecret" not in msg for _, msg in srv._test_logs)
+
+    st_root, _, _ = _http_req(port, "POST", "/", body=b"{}", headers={"Content-Type": "application/json"})
+    assert st_root == 404
+    assert any(lvl == "warning" and "POST / rejected" in msg for lvl, msg in srv._test_logs)

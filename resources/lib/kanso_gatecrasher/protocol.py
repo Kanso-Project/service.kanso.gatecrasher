@@ -10,6 +10,7 @@ from .models import (
     GatecrasherRequest,
     VERSION,
     clamp_timeout_seconds,
+    normalize_domain,
     normalize_proxy,
     validate_http_url,
 )
@@ -174,8 +175,14 @@ class ProtocolHandler:
         try:
             res = self._router.resolve(req, incoming_hop=incoming_hop)
         except Exception as exc:
-            self._log(f"Protocol /v1 error for {url}: {exc}", "warning")
+            self._log(f"/v1 {cmd} {normalize_domain(url)} -> error: {exc}", "warning")
             return 500, _error_payload(f"Error solving request: {exc}", start_ms)
+
+        self._log(
+            f"/v1 {cmd} {normalize_domain(url)} -> status={res.status} "
+            f"tier={res.tier} transport={res.transport} state={res.interstitial_state}",
+            "info",
+        )
 
         if res.ticket_id and res.interstitial_state != "ok":
             return 502, _error_payload(

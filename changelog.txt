@@ -1,3 +1,7 @@
+Changelog v2.1.4 (2026-12-20):
+- Added concise, secret-free INFO telemetry logging for POST /v1 calls (command, normalized domain, HTTP status, tier, transport, interstitial state) and /api/v1/domains/test verdicts.
+- Added explicit WARNING log when a caller sends POST / without /v1 so misconfigured fs_url settings are immediately visible in kodi.log.
+
 Changelog v2.1.3 (2026-12-20):
 - Always surface known Cloudflare-protected scraper domains (animepahe.pw and wcostream.tv) in Web UI Domains & Live Connection Diagnostics with Unconfigured status and one-click Open/Verify actions.
 - Added configurable background Session Keep-Alive heartbeat (keepalive_interval_minutes, default 60 min, 0 = off) to slide local TTL and merge refreshed sibling session cookies without evicting on transient network errors.
