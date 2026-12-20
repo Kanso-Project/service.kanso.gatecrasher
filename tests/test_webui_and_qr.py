@@ -41,7 +41,7 @@ def lan_server(tmp_path):
         h2_transport=tr,
         stdlib_transport=tr,
     )
-    srv = create_server(host="0.0.0.0", port=0, lan_pin="", vault=vault, router=router)
+    srv = create_server(host="0.0.0.0", port=0, lan_pin="123456", vault=vault, router=router)
     t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     t.start()
     try:
@@ -175,20 +175,76 @@ def test_netscape_import_and_authenticated_vault_export_import(lan_server):
     assert srv.vault.get_domain_session("stream.example").cf_clearance == "netscape_tok_777"
 
 
-def test_extension_cors_preflight_and_domain_diagnostics(lan_server):
+def test_lan_without_pin_allows_unauthenticated_extension_sync(tmp_path):
+    vault = SessionVault(data_dir=tmp_path)
+    sessions = SessionManager(vault)
+    tr = _DiagTransport(status=200)
+    router = RequestRouter(
+        vault=vault,
+        session_manager=sessions,
+        config=RouterConfig(enable_http2=False),
+        h2_transport=tr,
+        stdlib_transport=tr,
+    )
+    srv = create_server(host="0.0.0.0", port=0, lan_pin="", vault=vault, router=router)
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        st_pair, _, raw_pair = _req(port, "GET", "/api/v1/pair")
+        assert st_pair == 200
+        assert json.loads(raw_pair)["auth_required"] is False
+
+        # No PIN / no token header needed when lan_pin is blank
+        st_imp, _, raw_imp = _req(
+            port,
+            "POST",
+            "/api/v1/tokens/import",
+            headers={"Origin": "moz-extension://test-no-pin", "Content-Type": "application/json"},
+            body=json.dumps({"url": "https://animepahe.pw/", "cf_clearance": "cf_nopin_123"}).encode(),
+        )
+        assert st_imp == 200
+        assert json.loads(raw_imp)["domain"] == "animepahe.pw"
+    finally:
+        srv.shutdown()
+        t.join(timeout=3.0)
+        srv.close_all()
+        vault.close()
+
+
+def test_extension_cors_preflight_pna_health_and_domain_diagnostics(lan_server):
     srv, tr = lan_server
     port = srv.server_address[1]
     token = srv.pairing_token
 
-    st_opt, hdrs_opt, _ = _req(
+    # MV3 extension OPTIONS preflight: clean 204 (no Content-Length) + PNA header
+    st_opt, hdrs_opt, raw_opt = _req(
         port,
         "OPTIONS",
         "/api/v1/tokens/import",
-        headers={"Origin": "moz-extension://1234-5678"},
+        headers={
+            "Origin": "moz-extension://1234-5678",
+            "Access-Control-Request-Private-Network": "true",
+        },
     )
     assert st_opt == 204
+    assert raw_opt == b""
+    assert "Content-Length" not in hdrs_opt
     assert hdrs_opt.get("Access-Control-Allow-Origin") == "moz-extension://1234-5678"
+    assert hdrs_opt.get("Access-Control-Allow-Private-Network") == "true"
+    assert hdrs_opt.get("Access-Control-Max-Age") == "600"
 
+    # GET /health returns CORS headers for extension origins (used by extension "Test Service")
+    st_hlth, hdrs_hlth, _ = _req(
+        port,
+        "GET",
+        "/health",
+        headers={"Origin": "chrome-extension://abcd-efgh"},
+    )
+    assert st_hlth == 200
+    assert hdrs_hlth.get("Access-Control-Allow-Origin") == "chrome-extension://abcd-efgh"
+
+    # Arbitrary web Origin rejected
     st_evil, _, _ = _req(
         port,
         "POST",
@@ -213,6 +269,151 @@ def test_extension_cors_preflight_and_domain_diagnostics(lan_server):
     )
     assert st_test == 200
     assert "Session/TLS Mismatch" in json.loads(raw_test)["verdict"]
+
+
+def test_extension_sync_and_v1_replay_for_animepahe_and_wcostream(tmp_path):
+    captured: list[dict] = []
+
+    class _CaptureTransport(BaseTransport):
+        name = "h2"
+
+        def is_available(self) -> bool:
+            return True
+
+        def fetch(
+            self,
+            url,
+            method="GET",
+            headers=None,
+            cookies=None,
+            post_data=None,
+            timeout_s=30.0,
+            proxy=None,
+            browser_profile="chrome",
+            max_bytes=4194304,
+            doh_resolver=None,
+        ):
+            captured.append({
+                "url": url,
+                "method": method,
+                "headers": dict(headers or {}),
+                "cookies": {c.name: c.value for c in (cookies or [])},
+                "post_data": post_data,
+                "browser_profile": browser_profile,
+            })
+            return TransportResult(
+                url=url,
+                status=200,
+                headers={"Content-Type": "text/html"},
+                body="<html>unlocked</html>",
+                cookies=[],
+                user_agent=(headers or {}).get("User-Agent", ""),
+                transport_name="h2",
+            )
+
+    vault = SessionVault(data_dir=tmp_path)
+    sessions = SessionManager(vault)
+    tr = _CaptureTransport()
+    router = RequestRouter(
+        vault=vault,
+        session_manager=sessions,
+        config=RouterConfig(enable_http2=True),
+        h2_transport=tr,
+        stdlib_transport=tr,
+    )
+    srv = create_server(host="0.0.0.0", port=0, lan_pin="123456", vault=vault, router=router)
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        token = srv.pairing_token
+        ext_hdrs = {
+            "Origin": "moz-extension://test-sync-id",
+            "X-Gatecrasher-Token": token,
+            "Content-Type": "application/json",
+        }
+
+        # 1. Extension syncs animepahe.pw from Firefox
+        st1, _, raw1 = _req(
+            port,
+            "POST",
+            "/api/v1/tokens/import",
+            headers=ext_hdrs,
+            body=json.dumps({
+                "url": "https://animepahe.pw/",
+                "cookies": [
+                    {"name": "cf_clearance", "value": "ap_cf_tok_123456", "domain": ".animepahe.pw", "httpOnly": True, "secure": True},
+                    {"name": "__ddg2_", "value": "ddg_val", "domain": ".animepahe.pw"},
+                ],
+                "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0",
+                "browserFamily": "firefox",
+                "acceptLanguage": "en-US,en;q=0.9",
+                "source": "extension",
+            }).encode(),
+        )
+        assert st1 == 200
+        assert json.loads(raw1)["domain"] == "animepahe.pw"
+        assert json.loads(raw1)["has_cf_clearance"] is True
+
+        # Replay animepahe.pw/api via /v1
+        st_ap, _, raw_ap = _req(
+            port,
+            "POST",
+            "/v1",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"cmd": "request.get", "url": "https://animepahe.pw/api?m=search&q=Frieren"}).encode(),
+        )
+        assert st_ap == 200
+        assert json.loads(raw_ap)["tier"] == 0
+        assert captured[-1]["browser_profile"] == "firefox"
+        assert captured[-1]["cookies"]["cf_clearance"] == "ap_cf_tok_123456"
+        assert captured[-1]["cookies"]["__ddg2_"] == "ddg_val"
+
+        # 2. Extension syncs www.wcostream.tv from Chrome
+        st2, _, raw2 = _req(
+            port,
+            "POST",
+            "/api/v1/tokens/import",
+            headers=ext_hdrs,
+            body=json.dumps({
+                "url": "https://www.wcostream.tv/",
+                "cookies": [
+                    {"name": "cf_clearance", "value": "wco_cf_tok_987654", "domain": ".wcostream.tv", "httpOnly": True, "secure": True},
+                ],
+                "userAgent": "Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36",
+                "browserFamily": "chrome",
+                "secChUa": '"Google Chrome";v="131", "Chromium";v="131"',
+                "secChUaPlatform": '"Windows"',
+                "secChUaMobile": "?0",
+                "source": "extension",
+            }).encode(),
+        )
+        assert st2 == 200
+        assert json.loads(raw2)["domain"] == "wcostream.tv"
+
+        # Replay POST www.wcostream.tv/search via /v1
+        st_wco, _, raw_wco = _req(
+            port,
+            "POST",
+            "/v1",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({
+                "cmd": "request.post",
+                "url": "https://www.wcostream.tv/search",
+                "postData": "catara=Frieren&konuara=series",
+            }).encode(),
+        )
+        assert st_wco == 200
+        assert json.loads(raw_wco)["tier"] == 0
+        assert captured[-1]["method"] == "POST"
+        assert captured[-1]["post_data"] == "catara=Frieren&konuara=series"
+        assert captured[-1]["cookies"]["cf_clearance"] == "wco_cf_tok_987654"
+        assert captured[-1]["headers"].get("Sec-CH-UA-Platform") == '"Windows"'
+    finally:
+        srv.shutdown()
+        t.join(timeout=3.0)
+        srv.close_all()
+        vault.close()
 
 
 def test_local_qr_png_generation_stale_pruning_and_udp_probe(tmp_path):

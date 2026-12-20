@@ -1,10 +1,10 @@
 ================================
-[B]KANSO GATECRASHER v2.1.0[/B]
-100% Pure-Python HTTP/2 & DoH
+[B]KANSO GATECRASHER v2.1.1[/B]
+Optional PIN & MV3 Extension Fix
 ================================
 
-v2.1.0 Highlights:
-  * Zero external software, browsers, or native binaries required on Android ARM
-  * Bundled pure-Python HTTP/2 (ALPN h2) with Chrome-aligned framing & headers
-  * Built-in stdlib DNS-over-HTTPS (DoH) resolver with TLS SNI preservation
-  * Netscape cookies.txt import, Vault JSON backup/restore & local PNG QR Web UI
+v2.1.1 Highlights:
+  * LAN PIN is now truly optional when left blank
+  * Fixed Firefox MV3 extension HTTP LAN sync & host permissions
+  * Clean RFC 9110 204 / Private Network Access CORS & /health CORS
+  * Firefox HTTP/2 SETTINGS & POST form replay headers

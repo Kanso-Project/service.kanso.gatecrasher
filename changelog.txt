@@ -1,3 +1,9 @@
+Changelog v2.1.1 (2026-12-20):
+- Made LAN PIN truly optional (leaving lan_pin blank allows LAN Web UI & browser extension sync without requiring a PIN or pairing token while keeping Host/Origin CSRF checks active).
+- Fixed Firefox MV3 extension CSP (explicit script-src/object-src without implicit upgrade-insecure-requests), port-free host permission requests, parent-domain cookie capture (animepahe.pw, wcostream.tv), and Test Service /api/v1/status check.
+- Hardened server CORS preflight (RFC 9110 clean 204 with no Content-Length, Access-Control-Allow-Private-Network, /health CORS for browser extensions).
+- Added Firefox-aligned HTTP/2 SETTINGS/WINDOW_UPDATE and POST Sec-Fetch-Site/Origin/Referer defaults in H2Transport.
+
 Changelog v2.1.0 (2026-12-20):
 - Made service.kanso.gatecrasher 100% self-contained pure Python with zero external software, zero external browsers, and zero native binary dependencies on Android ARM, Windows, Linux, and macOS.
 - Removed curl_cffi, httpx, and external desktop CDP browser modules.

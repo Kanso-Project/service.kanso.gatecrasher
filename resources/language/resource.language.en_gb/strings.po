@@ -52,8 +52,8 @@ msgid "TCP port for /v1, /health, and /ui endpoints (default 8191)."
 msgstr "TCP port for /v1, /health, and /ui endpoints (default 8191)."
 
 msgctxt "#30014"
-msgid "Optional PIN protecting mutating Web UI APIs. If empty on LAN, an auto-generated pairing token is enforced."
-msgstr "Optional PIN protecting mutating Web UI APIs. If empty on LAN, an auto-generated pairing token is enforced."
+msgid "Optional PIN protecting mutating Web UI APIs and extension sync. Leave blank to allow LAN sync without a PIN."
+msgstr "Optional PIN protecting mutating Web UI APIs and extension sync. Leave blank to allow LAN sync without a PIN."
 
 msgctxt "#30015"
 msgid "Maximum concurrent /v1 requests allowed (keep 2-4 on 32-bit Android ARM)."

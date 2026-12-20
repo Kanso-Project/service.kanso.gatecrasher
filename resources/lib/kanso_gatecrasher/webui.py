@@ -478,7 +478,7 @@ class WebUIAuth:
 
     @property
     def auth_required(self) -> bool:
-        return self.lan_enabled or bool(self.lan_pin)
+        return bool(self.lan_pin)
 
     def _is_rate_limited(self, client_ip: str) -> bool:
         now = time.monotonic()
@@ -532,7 +532,11 @@ class WebUIAuth:
 
     def is_extension_origin(self, origin: str) -> bool:
         low = (origin or "").strip().lower()
-        return low.startswith("chrome-extension://") or low.startswith("moz-extension://")
+        return (
+            low.startswith("chrome-extension://")
+            or low.startswith("moz-extension://")
+            or low.startswith("safari-web-extension://")
+        )
 
     def validate_host_and_origin(
         self,

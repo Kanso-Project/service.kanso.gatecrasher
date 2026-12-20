@@ -59,6 +59,15 @@ CHROME_H2_SETTINGS: dict[int, int] = {
 }
 CHROME_H2_WINDOW_UPDATE = 15663105
 
+# Firefox-aligned HTTP/2 SETTINGS & connection window update
+FIREFOX_H2_SETTINGS: dict[int, int] = {
+    SettingCodes.HEADER_TABLE_SIZE: 65536,
+    SettingCodes.ENABLE_PUSH: 0,
+    SettingCodes.INITIAL_WINDOW_SIZE: 131072,
+    SettingCodes.MAX_FRAME_SIZE: 16384,
+}
+FIREFOX_H2_WINDOW_UPDATE = 12517377
+
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 
@@ -156,13 +165,28 @@ class H2Transport(BaseTransport):
 
             h2_conn = H2Connection(config=H2Configuration(client_side=True, header_encoding="utf-8"))
             h2_conn.initiate_connection()
-            h2_conn.update_settings(CHROME_H2_SETTINGS)
-            h2_conn.increment_flow_control_window(CHROME_H2_WINDOW_UPDATE)
+            if (browser_profile or "").lower().startswith("firefox"):
+                h2_conn.update_settings(FIREFOX_H2_SETTINGS)
+                h2_conn.increment_flow_control_window(FIREFOX_H2_WINDOW_UPDATE)
+            else:
+                h2_conn.update_settings(CHROME_H2_SETTINGS)
+                h2_conn.increment_flow_control_window(CHROME_H2_WINDOW_UPDATE)
 
-            # Build Chrome-ordered pseudo-headers + navigation headers
+            eff_headers = dict(headers or {})
+            if method.upper() == "POST":
+                lower_hdrs = {k.lower() for k in eff_headers}
+                origin_val = f"https://{authority}"
+                if "sec-fetch-site" not in lower_hdrs:
+                    eff_headers["Sec-Fetch-Site"] = "same-origin"
+                if "origin" not in lower_hdrs:
+                    eff_headers["Origin"] = origin_val
+                if "referer" not in lower_hdrs:
+                    eff_headers["Referer"] = f"{origin_val}/"
+
+            # Build browser-ordered pseudo-headers + navigation headers
             nav_headers = build_navigation_headers(
                 browser_profile=browser_profile,
-                custom_headers=headers,
+                custom_headers=eff_headers,
                 for_http2=True,
             )
             eff_ua = DEFAULT_USER_AGENT

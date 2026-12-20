@@ -93,8 +93,10 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
         extra_headers: dict[str, str] | None = None,
     ) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if status != 204:
+            if content_type:
+                self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
         for k, v in SECURITY_HEADERS.items():
             self.send_header(k, v)
@@ -103,7 +105,7 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
                 if v:
                     self.send_header(k, v)
         self.end_headers()
-        if body:
+        if status != 204 and body:
             self.wfile.write(body)
 
     def _send_json(
@@ -138,17 +140,21 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
     def _cors_headers(self, allow_origin: str) -> dict[str, str]:
         if not allow_origin:
             return {}
-        return {
+        hdrs = {
             "Access-Control-Allow-Origin": allow_origin,
             "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
             "Access-Control-Allow-Headers": "Content-Type, X-Gatecrasher-Token, X-Gatecrasher-Pin, Authorization",
-            "Vary": "Origin",
+            "Access-Control-Max-Age": "600",
+            "Vary": "Origin, Access-Control-Request-Private-Network",
         }
+        if (self.headers.get("Access-Control-Request-Private-Network") or "").strip().lower() == "true":
+            hdrs["Access-Control-Allow-Private-Network"] = "true"
+        return hdrs
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         srv: GatecrasherHTTPServer = self.server  # type: ignore[assignment]
         parsed = urlsplit(self.path)
-        if not parsed.path.startswith("/api/v1/"):
+        if not (parsed.path.startswith("/api/v1/") or parsed.path in ("/", "/health")):
             self._send_json(403, {"status": "error", "message": "CORS preflight not allowed on this route"})
             return
         ok, allow_origin, err = srv.auth.validate_host_and_origin(
@@ -159,7 +165,7 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
         if not ok:
             self._send_json(403, {"status": "error", "message": err})
             return
-        self._send_bytes(204, "text/plain; charset=utf-8", b"", extra_headers=self._cors_headers(allow_origin))
+        self._send_bytes(204, "", b"", extra_headers=self._cors_headers(allow_origin))
 
     def do_GET(self) -> None:  # noqa: N802
         srv: GatecrasherHTTPServer = self.server  # type: ignore[assignment]
@@ -167,7 +173,17 @@ class _GatecrasherRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path in ("/", "/health"):
-            self._send_json(200, srv.protocol.handle_health())
+            origin = self.headers.get("Origin", "")
+            cors: dict[str, str] = {}
+            if origin:
+                ok, allow_origin, _ = srv.auth.validate_host_and_origin(
+                    self.headers.get("Host", ""),
+                    origin,
+                    allow_extension_origin=True,
+                )
+                if ok and allow_origin:
+                    cors = self._cors_headers(allow_origin)
+            self._send_json(200, srv.protocol.handle_health(), extra_headers=cors)
             return
         if path == "/ui":
             status, ctype, body = srv.webui.get_ui_html()

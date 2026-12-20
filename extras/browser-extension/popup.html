@@ -4,24 +4,32 @@
 <meta charset="utf-8">
 <title>Gatecrasher Sync</title>
 <style>
-  body { font-family: system-ui, sans-serif; width: 290px; padding: 12px; background: #0f131a; color: #e6edf3; }
+  body { font-family: system-ui, sans-serif; width: 320px; padding: 12px; background: #0f131a; color: #e6edf3; }
   h1 { font-size: 1rem; margin: 0 0 10px; }
   label { display: block; font-size: 0.8rem; margin-bottom: 8px; }
   input { width: 100%; box-sizing: border-box; margin-top: 3px; padding: 6px; border-radius: 4px; border: 1px solid #30363d; background: #161b22; color: #e6edf3; }
-  button { width: 100%; padding: 8px; border: 0; border-radius: 5px; background: #238636; color: #fff; font-weight: 600; cursor: pointer; }
-  #status { margin-top: 8px; font-size: 0.8rem; color: #79c0ff; }
+  .row { display: flex; gap: 6px; margin-top: 6px; }
+  button { flex: 1; padding: 8px; border: 0; border-radius: 5px; background: #238636; color: #fff; font-weight: 600; cursor: pointer; }
+  button.secondary { background: #30363d; }
+  #status { margin-top: 8px; font-size: 0.8rem; color: #79c0ff; white-space: pre-wrap; word-break: break-word; }
+  #status.err { color: #ff7b72; }
+  .hint { margin-top: 6px; font-size: 0.72rem; color: #8b949e; }
 </style>
 </head>
 <body>
   <h1>Kanso Gatecrasher Sync</h1>
-  <label>Service Base URL
-    <input id="endpoint" type="text" placeholder="http://192.0.2.10:8191">
+  <label>Service Base URL (or paste QR /ui URL)
+    <input id="endpoint" type="text" placeholder="http://127.0.0.1:8191 or http://192.0.2.10:8191">
   </label>
-  <label>Pairing Token or LAN PIN
-    <input id="token" type="password" placeholder="Token from Kodi QR or PIN">
+  <label>LAN PIN or Pairing Token (optional)
+    <input id="token" type="password" placeholder="Leave blank if no LAN PIN is set">
   </label>
-  <button id="sync-btn" type="button">Sync Active Tab Session</button>
+  <div class="row">
+    <button id="sync-btn" type="button">Sync Active Tab</button>
+    <button id="test-btn" type="button" class="secondary">Test Service</button>
+  </div>
   <div id="status"></div>
+  <div class="hint">For LAN sync from another device, set Kodi Gatecrasher Bind Address to 0.0.0.0.</div>
   <script src="popup.js"></script>
 </body>
 </html>
